@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.3.1](changelog/0.3.x/0.3.1.md) — 2026-12-21
+
+CWE relations retain named chain IDs and CAPEC search finds terms that appear only in extended descriptions.
+
 ## [0.3.0](changelog/0.3.x/0.3.0.md) — 2026-11-11 · ⚠️ Breaking
 
 Detail calls return complete sections, search recognizes closed compounds, and catalog refreshes use HTTP validators.
