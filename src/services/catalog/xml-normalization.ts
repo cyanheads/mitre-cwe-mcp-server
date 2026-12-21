@@ -84,11 +84,15 @@ function requiredAttribute(node: OrderedNode, name: string): string {
   return collapse(rawRequiredAttribute(node, name));
 }
 /** Identifiers are checked as written, so surrounding whitespace stays invalid. */
-function id(node: OrderedNode, prefix: 'CWE' | 'CAPEC', name = 'ID'): string {
-  const value = rawRequiredAttribute(node, name);
-  if (!/^[0-9]+$/.test(value) || /^0+$/.test(value))
-    malformed('The MITRE catalog contains an invalid entry identifier.');
+function canonicalId(value: string, prefix: 'CWE' | 'CAPEC'): string | undefined {
+  if (!/^[0-9]+$/.test(value) || /^0+$/.test(value)) return undefined;
   return `${prefix}-${value.replace(/^0+/, '')}`;
+}
+function id(node: OrderedNode, prefix: 'CWE' | 'CAPEC', name = 'ID'): string {
+  return (
+    canonicalId(rawRequiredAttribute(node, name), prefix) ??
+    malformed('The MITRE catalog contains an invalid entry identifier.')
+  );
 }
 const PREDEFINED_ENTITIES = new Map([
   ['amp', '&'],
@@ -1054,9 +1058,8 @@ function searchText(
   node: OrderedNode,
   terms: readonly AlternateTerm[] | undefined,
   description: string,
-  extended?: string,
 ): SearchText {
-  const extendedDescription = extended === undefined ? undefined : projection(node, extended);
+  const extendedDescription = projection(node, 'Extended_Description');
   return {
     ...(terms ? { alternateTerms: terms.map(({ term }) => term) } : {}),
     description:
@@ -1361,13 +1364,18 @@ function normalizeWeakness(
         effectivenessNotes: 'Effectiveness_Notes',
       }),
     })),
-    ...arrayField(node, 'Related_Weaknesses', 'Related_Weakness', 'relatedWeaknesses', (entry) => ({
-      nature: requiredAttribute(entry, 'Nature'),
-      id: id(entry, 'CWE', 'CWE_ID'),
-      viewId: id(entry, 'CWE', 'View_ID'),
-      ...optionalAttributes(entry, { ordinal: 'Ordinal' }),
-      ...dimensions(entry),
-    })),
+    ...arrayField(node, 'Related_Weaknesses', 'Related_Weakness', 'relatedWeaknesses', (entry) => {
+      const chain = attribute(entry, 'Chain_ID');
+      const chainId = chain && canonicalId(chain, 'CWE');
+      return {
+        nature: requiredAttribute(entry, 'Nature'),
+        id: id(entry, 'CWE', 'CWE_ID'),
+        viewId: id(entry, 'CWE', 'View_ID'),
+        ...(chainId ? { chainId } : {}),
+        ...optionalAttributes(entry, { ordinal: 'Ordinal' }),
+        ...dimensions(entry),
+      };
+    }),
     ...arrayField(
       node,
       'Related_Attack_Patterns',
@@ -1622,12 +1630,7 @@ export function parseCweCatalog(xml: string): CweCatalog {
       insert(weaknesses, entry);
       searchTexts.set(
         entry.id,
-        searchText(
-          node,
-          entry.alternateTerms,
-          type === 'weakness' ? 'Description' : 'Summary',
-          'Extended_Description',
-        ),
+        searchText(node, entry.alternateTerms, type === 'weakness' ? 'Description' : 'Summary'),
       );
     }
   for (const node of viewNodes) {

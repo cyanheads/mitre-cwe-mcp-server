@@ -579,14 +579,11 @@ function projection(entry: { id: string }, texts: ReadonlyMap<string, SearchText
   if (!text) throw new Error(`No search projection exists for ${entry.id}.`);
   return text;
 }
-/** Every field a filter token is matched against, joined by a line break that no token holds. */
-function searchedText(entry: { name: string }, text: SearchText): string {
-  return [
-    entry.name,
-    ...(text.alternateTerms ?? []),
-    text.description,
-    text.extendedDescription ?? '',
-  ].join('\n');
+/** Separate fields with a line break that no token holds. */
+function searchedText(entry: { name: string }, text: SearchText, includeExtended = true): string {
+  const fields = [entry.name, ...(text.alternateTerms ?? []), text.description];
+  if (includeExtended && text.extendedDescription) fields.push(text.extendedDescription);
+  return fields.join('\n');
 }
 /**
  * Match every filter token (`tokenMatcher`) against the name and the record's search projection:
@@ -596,21 +593,30 @@ function searchedText(entry: { name: string }, text: SearchText): string {
  */
 function matchTier(
   entry: { id: string; name: string },
-  texts: ReadonlyMap<string, SearchText>,
+  snapshot: CatalogSnapshot,
   filterTokens: readonly string[],
-  aliases: SearchAliases | undefined,
+  catalog: 'cwe' | 'capec',
 ): number | undefined {
   if (!filterTokens.length) return 0;
-  const text = projection(entry, texts);
+  const text = projection(entry, snapshot[catalog].searchText);
+  const aliases = snapshot.searchAliases[catalog].get(entry.id);
   const matchesAll = (value: string) => filterTokens.every(tokenMatcher(value));
-  const literal = tokenMatcher(searchedText(entry, text));
-  for (const [index, token] of filterTokens.entries()) {
+  /**
+   * A literal in CAPEC extended text must not demote an existing title or description
+   * alias. CWE has always counted extended text when deciding if aliases are needed.
+   */
+  const literal = tokenMatcher(searchedText(entry, text, catalog === 'cwe'));
+  const extended =
+    catalog === 'capec' && text.extendedDescription
+      ? tokenMatcher(text.extendedDescription)
+      : undefined;
+  let literalMatch = true;
+  for (const token of filterTokens) {
     if (literal(token)) continue;
-    if (
-      !aliases?.any(token) ||
-      !filterTokens.slice(index + 1).every((rest) => literal(rest) || aliases.any(rest))
-    )
-      return undefined;
+    if (!aliases?.any(token) && !extended?.(token)) return undefined;
+    literalMatch = false;
+  }
+  if (!literalMatch && aliases) {
     const matchesAllWithAliases = (value: string, alias: (token: string) => boolean) => {
       const has = tokenMatcher(value);
       return filterTokens.every((term) => has(term) || alias(term));
@@ -730,12 +736,7 @@ export function searchWeaknesses(snapshot: CatalogSnapshot, filters: WeaknessFil
         (impact && !entry.consequences?.some((consequence) => consequence.impacts.includes(impact)))
       )
         return [];
-      const tier = matchTier(
-        entry,
-        snapshot.cwe.searchText,
-        terms,
-        snapshot.searchAliases.cwe.get(entry.id),
-      );
+      const tier = matchTier(entry, snapshot, terms, 'cwe');
       return tier === undefined ? [] : [{ entry, tier }];
     }),
   );
@@ -766,12 +767,7 @@ export function searchAttackPatterns(
           ))
       )
         return [];
-      const tier = matchTier(
-        entry,
-        snapshot.capec.searchText,
-        terms,
-        snapshot.searchAliases.capec.get(entry.id),
-      );
+      const tier = matchTier(entry, snapshot, terms, 'capec');
       return tier === undefined ? [] : [{ entry, tier }];
     }),
   );

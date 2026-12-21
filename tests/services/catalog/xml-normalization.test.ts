@@ -31,6 +31,17 @@ function description(content: string): string | undefined {
 const textNode = (value: string): OrderedNode => ({ '#text': value });
 
 describe('parseCweCatalog', () => {
+  it.each(['', '000', '-1', ' 1', '680x'])(
+    'omits malformed optional Chain_ID %j without losing the relation',
+    (value) => {
+      const catalog = parseCweCatalog(
+        cweXml.replace('Ordinal="Primary"', `Ordinal="Primary" Chain_ID="${value}"`),
+      );
+      expect(catalog.weaknesses.get('CWE-79')?.relatedWeaknesses).toEqual([
+        { nature: 'ChildOf', id: 'CWE-20', viewId: 'CWE-1000', ordinal: 'Primary' },
+      ]);
+    },
+  );
   it('retains an unresolved external reference identity and recorded section', () => {
     const xml = cweXml.replace('External_Reference_ID="REF-1"', 'External_Reference_ID="missing"');
     expect(parseCweCatalog(xml).weaknesses.get('CWE-79')?.references).toEqual([

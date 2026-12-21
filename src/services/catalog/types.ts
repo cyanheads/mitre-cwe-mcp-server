@@ -165,6 +165,7 @@ export interface Weakness {
     nature: string;
     id: string;
     viewId: string;
+    chainId?: string;
     ordinal?: string;
     name?: string;
     dimensions?: readonly CatalogDimension[];
@@ -372,6 +373,7 @@ export type HierarchyDirection = 'parents' | 'children' | 'ancestors' | 'descend
 export interface HierarchyNode {
   abstraction?: string;
   id: string;
+  mappingUsage?: string;
   name?: string;
   sourceUrl?: string;
   status?: string;

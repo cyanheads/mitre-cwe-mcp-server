@@ -1,5 +1,5 @@
 /**
- * @fileoverview Server-specific environment configuration: the catalog cache directory.
+ * @fileoverview Catalog cache directory and page limit policy.
  * @module config/server-config
  */
 import { homedir } from 'node:os';
@@ -9,6 +9,7 @@ import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 import { logger } from '@cyanheads/mcp-ts-core/utils';
 
 const ServerConfigSchema = z.object({
+  clampLimits: z.stringbool().default(true),
   cacheDir: z
     .string()
     .optional()
@@ -18,7 +19,7 @@ const ServerConfigSchema = z.object({
 });
 
 /** Resolved server configuration. */
-interface ServerConfig {
+interface ServerConfig extends z.output<typeof ServerConfigSchema> {
   /** Absolute cache directory, or undefined when none can be resolved (the server runs uncached). */
   cacheDir: string | undefined;
 }
@@ -70,13 +71,17 @@ export function parseServerConfig(
   env: Record<string, string | undefined>,
   host: CacheHost,
 ): ServerConfig {
-  const parsed = parseEnvConfig(ServerConfigSchema, { cacheDir: 'CWE_CACHE_DIR' }, env);
+  const parsed = parseEnvConfig(
+    ServerConfigSchema,
+    { cacheDir: 'CWE_CACHE_DIR', clampLimits: 'CWE_CLAMP_LIMITS' },
+    env,
+  );
   const cacheDir = resolveCacheDir(parsed.cacheDir, host);
   if (!cacheDir)
     logger.warning(
       'No user cache directory could be resolved and CWE_CACHE_DIR is unset; MITRE catalogs will not be cached, so a restart needs MITRE to be reachable.',
     );
-  return { cacheDir };
+  return { ...parsed, cacheDir };
 }
 
 let config: ServerConfig | undefined;

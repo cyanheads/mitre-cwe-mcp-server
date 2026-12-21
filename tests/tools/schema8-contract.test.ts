@@ -396,6 +396,11 @@ describe('schema-8 delivery', () => {
         expect(
           result.nodes.filter((node) => node.type === 'grouping').map((node) => node.name),
         ).toEqual(['Grouping', 'Nested grouping']);
+        expect(result.nodes).toMatchObject([
+          { id: 'CWE-900', mappingUsage: 'Prohibited' },
+          { id: 'CWE-901', mappingUsage: 'Prohibited' },
+          { id: 'CWE-1209', mappingUsage: 'Allowed' },
+        ]);
       } finally {
         await service.dispose();
       }

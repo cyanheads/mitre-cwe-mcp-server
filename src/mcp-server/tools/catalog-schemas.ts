@@ -213,6 +213,7 @@ export const weaknessEntrySchema = z
           id: text('Related CWE ID.'),
           name: text('Resolved related weakness name.').optional(),
           viewId: text('Relationship view ID.'),
+          chainId: text('CWE ID of the named chain containing this relation.').optional(),
           ordinal: text('Source ordinal.').optional(),
           dimensions: dimensionsSchema.optional(),
         })

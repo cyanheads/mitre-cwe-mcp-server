@@ -1,5 +1,5 @@
 /**
- * @fileoverview CWE_CACHE_DIR parsing and per-platform default cache directory resolution.
+ * @fileoverview Page limit policy and per-platform cache directory resolution.
  * @module tests/config/server-config.test
  */
 import { logger } from '@cyanheads/mcp-ts-core/utils';
@@ -75,23 +75,36 @@ describe('resolveCacheDir', () => {
 });
 
 describe('parseServerConfig', () => {
+  it('parses the limit policy and names invalid settings', () => {
+    const parse = (value: string) => parseServerConfig({ CWE_CLAMP_LIMITS: value }, host({}));
+    for (const value of ['true', '', `\${user_config.CWE_CLAMP_LIMITS}`])
+      expect(parse(value).clampLimits).toBe(true);
+    expect(parse('false').clampLimits).toBe(false);
+    expect(() => parse('typo')).toThrow('CWE_CLAMP_LIMITS');
+  });
+
   it('reads CWE_CACHE_DIR, treating blank and unsubstituted placeholders as unset', () => {
     const warning = vi.spyOn(logger, 'warning');
     expect(parseServerConfig({ CWE_CACHE_DIR: 'state' }, host({}))).toEqual({
       cacheDir: '/srv/app/state',
+      clampLimits: true,
     });
     // An MCPB or plugin host forwards a blank option as its unsubstituted placeholder.
     const placeholder = `\${CWE_CACHE_DIR}`;
     for (const value of ['', placeholder])
       expect(parseServerConfig({ CWE_CACHE_DIR: value }, host({}))).toEqual({
         cacheDir: '/home/user/.cache/mitre-cwe-mcp-server',
+        clampLimits: true,
       });
     expect(warning).not.toHaveBeenCalled();
   });
 
   it('runs uncached after one warning when no value is set and no home directory exists', () => {
     const warning = vi.spyOn(logger, 'warning');
-    expect(parseServerConfig({}, host({ home: undefined }))).toEqual({ cacheDir: undefined });
+    expect(parseServerConfig({}, host({ home: undefined }))).toEqual({
+      cacheDir: undefined,
+      clampLimits: true,
+    });
     expect(warning).toHaveBeenCalledOnce();
     expect(warning.mock.calls[0]?.[0]).toContain('CWE_CACHE_DIR');
   });
@@ -100,6 +113,7 @@ describe('parseServerConfig', () => {
     const warning = vi.spyOn(logger, 'warning');
     expect(parseServerConfig({ CWE_CACHE_DIR: '/data' }, host({ home: undefined }))).toEqual({
       cacheDir: '/data',
+      clampLimits: true,
     });
     expect(warning).not.toHaveBeenCalled();
   });

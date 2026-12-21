@@ -80,6 +80,9 @@ export const cweGetHierarchy = tool('cwe_get_hierarchy', {
           viewId: text('Topology view ID.'),
           name: text('Loaded catalog name.').optional(),
           abstraction: text('Loaded abstraction.').optional(),
+          mappingUsage: text(
+            'MITRE vulnerability mapping usage recorded for a weakness, category or grouping in the loaded catalog. Omitted for views and when unknown.',
+          ).optional(),
           status: text('Loaded status.').optional(),
           sourceUrl: text('Official catalog URL.').optional(),
         })

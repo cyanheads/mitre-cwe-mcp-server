@@ -5,6 +5,8 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { z } from '@cyanheads/mcp-ts-core';
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
+import { createCounter, logger } from '@cyanheads/mcp-ts-core/utils';
+import { getServerConfig } from '@/config/server-config.js';
 import { collapse, escapeMarkdown, Mark, PROSE_FIELDS, type Provenance } from '@/services/index.js';
 
 /** Described source string. */
@@ -47,15 +49,27 @@ export const paginationSchema = z
     nextCursor: text('Opaque continuation for the same normalized query.').optional(),
   })
   .describe('Local result pagination.');
-/** Shared public list controls. */
+const PAGE_DEFAULT = 20;
+const PAGE_CAP = 100;
+const clamps = createCounter('cwe.pagination.clamps', 'Page requests capped at the item limit');
+let loggedClamp = false;
+
+/** Resolve the policy after imports so setup can report invalid environment settings. */
 export const pagingShape = {
   limit: z
-    .number()
-    .int()
-    .min(1)
-    .max(1000)
-    .default(20)
-    .describe('Maximum page size; capped at 100 items with disclosure.'),
+    .lazy(() =>
+      getServerConfig().clampLimits
+        ? z
+            .number()
+            .min(1)
+            .refine(Number.isSafeInteger, 'Use a safe integer.')
+            .meta({ type: 'integer' })
+        : z.int().min(1).max(PAGE_CAP),
+    )
+    .default(PAGE_DEFAULT)
+    .describe(
+      `Page size in items (default ${PAGE_DEFAULT}, cap ${PAGE_CAP}). Use a positive safe integer. Larger requests are capped with a notice unless the schema sets a strict maximum.`,
+    ),
   cursor: text('Opaque continuation returned by this tool.').optional(),
 };
 /**
@@ -253,7 +267,7 @@ export function pageItems<T>(
       );
     }
   }
-  const result = items.slice(offset, offset + Math.min(input.limit, 100));
+  const result = items.slice(offset, offset + Math.min(input.limit, PAGE_CAP));
   const next = offset + result.length;
   const hasMore = next < items.length;
   const body = hasMore
@@ -267,11 +281,11 @@ export function pageItems<T>(
       hasMore,
       ...(body === undefined ? {} : { nextCursor: `${body}.${sign(body)}` }),
     },
-    ...(input.limit > 100
+    ...(input.limit > PAGE_CAP
       ? {
           notice: hasMore
-            ? 'The requested limit was capped at 100 items; follow nextCursor for the remainder.'
-            : 'The requested limit was capped at 100 items.',
+            ? `The requested limit was capped at ${PAGE_CAP} items; follow nextCursor for the remainder.`
+            : `The requested limit was capped at ${PAGE_CAP} items.`,
         }
       : {}),
   };
@@ -296,8 +310,17 @@ export function pageResponse<T, O extends Record<string, unknown>, F extends obj
     provenance: Provenance;
   },
 ) {
-  const limit = Math.min(input.limit, 100);
+  const limit = Math.min(input.limit, PAGE_CAP);
   const page = pageItems(items, input, [...options.binding, limit], options.provenance);
+  if (input.limit > limit) {
+    clamps.add(1);
+    if (!loggedClamp) {
+      loggedClamp = true;
+      logger.info(
+        `Capped a page at ${PAGE_CAP} items. Set CWE_CLAMP_LIMITS=false to reject larger limits.`,
+      );
+    }
+  }
   const { total, shown, hasMore } = page.pagination;
   const notice = [page.notice, options.notice].filter(Boolean).join(' ');
   return {

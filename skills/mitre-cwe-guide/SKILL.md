@@ -4,7 +4,7 @@ description: Use cwe_* tools to classify vulnerability root causes, investigate 
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
@@ -25,13 +25,15 @@ Discover candidate CWE IDs through `cwe_search_weaknesses`; discover CWE view ID
 
 ## Core chain
 
-For a reported vulnerability, search from the described failure mechanism, then retrieve promising CWE definitions. Compare their mapping notes and ordinalities with the finding before selecting a root cause. Retrieve applicable mitigation, platform, detection, or example sections to support the explanation. Keep the narrative beside each example's code: the source can present vulnerable, corrected, and attack code in the same example.
+For a reported vulnerability, search from the described failure mechanism, then retrieve promising CWE definitions. When descending from a discouraged CWE, use hierarchy nodes’ `mappingUsage` to shortlist candidates. Compare their mapping notes and ordinalities with the finding before selecting a root cause. Retrieve applicable mitigation, platform, detection, or example sections to support the explanation. Keep the narrative beside each example's code: the source can present vulnerable, corrected, and attack code in the same example.
+
+When a weakness relation carries `chainId`, look up that CWE separately. The relation’s `id` names the other weakness, while `chainId` identifies the compound weakness that links the steps.
 
 From the selected CWE, follow its recorded CAPEC relations or use `cwe_search_attack_patterns`, then retrieve candidate prerequisites and execution flow with `cwe_get_attack_pattern`. Check that the described preconditions and method fit the scenario before carrying the mapping into the assessment.
 
 ## Workflows
 
-**Finding candidates when the first search misses.** Text filters require all tokens; use mechanism terms rather than a full incident narrative. Single-hyphen compounds also match their exact closed spelling (`hardcoded` for `hard-coded`); spaces and other dashes remain distinct. Try the catalog's recorded alternate terminology. Discover exact platform and other vocabulary with `cwe_list_reference` rather than guessing labels. When a platform notice suggests an independent-class repeat, change only the named field, start without the old cursor, and deduplicate the combined results by CWE ID. The class describes recorded metadata; assess applicability from each weakness's mechanism. If recorded CVE or taxonomy evidence is absent, search from the vulnerability description and report the distinction between a candidate classification and a recorded mapping.
+**Finding candidates when the first search misses.** Text filters require all tokens; use mechanism terms rather than a full incident narrative. Single-hyphen compounds also match their exact closed spelling (`hardcoded` for `hard-coded`); spaces and other dashes remain distinct. Try the catalog's recorded alternate terminology. A CAPEC match can come from the extended description even when the preview lacks the search term. Retrieve the pattern’s summary to check the passage. Discover exact platform and other vocabulary with `cwe_list_reference` rather than guessing labels. When a platform notice suggests an independent-class repeat, change only the named field, start without the old cursor, and deduplicate the combined results by CWE ID. The class describes recorded metadata; assess applicability from each weakness's mechanism. If recorded CVE or taxonomy evidence is absent, search from the vulnerability description and report the distinction between a candidate classification and a recorded mapping.
 
 **Exploring related attacks.** CWE-to-CAPEC search matches the exact recorded CWE ID, without expanding its hierarchy. If the task covers a weakness family, discover the relevant CWE descendants in the intended view and examine their mappings separately. Keep each pattern's recorded CWE relationship attached to it. For ATT&CK-led research, a parent technique search includes recorded subtechniques; retain the specific technique IDs returned rather than attributing every result directly to the parent.
 

@@ -17,6 +17,7 @@
         "MCP_TRANSPORT_TYPE": "stdio",
         "MCP_AUTH_MODE": "none",
         "NODE_ENV": "production",
+        "CWE_CLAMP_LIMITS": "${user_config.CWE_CLAMP_LIMITS}",
         "CWE_CACHE_DIR": "${user_config.CWE_CACHE_DIR}"
       }
     }
@@ -27,6 +28,12 @@
   "tools_generated": true,
   "prompts_generated": true,
   "user_config": {
+    "CWE_CLAMP_LIMITS": {
+      "type": "string",
+      "title": "Clamp page limits",
+      "description": "Cap pages at 100 items (true, default). Set false to reject larger limits.",
+      "default": ""
+    },
     "CWE_CACHE_DIR": {
       "type": "string",
       "title": "Catalog cache directory",

@@ -1054,6 +1054,37 @@ describe('complete detail contracts', () => {
     ]);
   });
 
+  it('returns named chain IDs on selected relations only, distinct from target and view', async () => {
+    await disposeCatalogService();
+    await load(
+      cwe.replace(
+        '</Related_Weaknesses>',
+        '<Related_Weakness Nature="CanPrecede" CWE_ID="20" View_ID="1000" Chain_ID="00680"/><Related_Weakness Nature="StartsWith" CWE_ID="404" View_ID="709" Chain_ID="690"/></Related_Weaknesses>',
+      ),
+    );
+    const wire = await runToolContract(cweGetWeakness, { ids: ['79'], sections: ['relations'] });
+    expect(entriesOf(wire)[0]?.relatedWeaknesses).toEqual([
+      { nature: 'ChildOf', id: 'CWE-20', name: 'Sparse', viewId: 'CWE-1000', ordinal: 'Primary' },
+      {
+        nature: 'CanPrecede',
+        id: 'CWE-20',
+        name: 'Sparse',
+        viewId: 'CWE-1000',
+        chainId: 'CWE-680',
+      },
+      { nature: 'StartsWith', id: 'CWE-404', viewId: 'CWE-709', chainId: 'CWE-690' },
+    ]);
+    expect(
+      lines(wire).filter(
+        (line) =>
+          line === '**chainId**' || line.startsWith('> CWE-68') || line.startsWith('> CWE-69'),
+      ),
+    ).toEqual(['**chainId**', '> CWE-680', '**chainId**', '> CWE-690']);
+    const summary = await runToolContract(cweGetWeakness, { ids: ['79'], sections: ['summary'] });
+    expect(entriesOf(summary)[0]).not.toHaveProperty('relatedWeaknesses');
+    expect(lines(summary)).not.toContain('**chainId**');
+  });
+
   it('names related weaknesses from the loaded catalog on both surfaces and omits unresolved names', async () => {
     await disposeCatalogService();
     await load(
@@ -1847,7 +1878,11 @@ describe('reference and shared contracts', () => {
       expect.objectContaining({ data: expect.objectContaining({ reason: 'invalid_cursor' }) }),
     );
     expect(cweListReference.input.safeParse({ topic: 'views', limit: 1000 }).success).toBe(true);
-    expect(cweListReference.input.safeParse({ topic: 'views', limit: 1001 }).success).toBe(false);
+    expect(cweListReference.input.safeParse({ topic: 'views', limit: 1001 }).success).toBe(true);
+    expect(
+      cweListReference.input.safeParse({ topic: 'views', limit: Number.MAX_SAFE_INTEGER + 1 })
+        .success,
+    ).toBe(false);
   });
 
   it('collapses reference filter whitespace so its echo parses back and continuations bind it', async () => {

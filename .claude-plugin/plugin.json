@@ -12,12 +12,27 @@
   "repository": "https://github.com/cyanheads/mitre-cwe-mcp-server",
   "license": "Apache-2.0",
   "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "bun", "stdio", "streamable-http", "cyanheads", "mitre", "cwe", "capec", "application-security", "weaknesses", "attack-patterns", "cybersecurity", "vulnerability", "secure-coding", "threat-modeling"],
-  "userConfig": {},
+  "userConfig": {
+    "CWE_CACHE_DIR": {
+      "type": "string",
+      "title": "Catalog cache directory",
+      "description": "Directory for the last good MITRE catalog downloads. Defaults to mitre-cwe-mcp-server under the user cache directory.",
+      "default": ""
+    },
+    "CWE_CLAMP_LIMITS": {
+      "type": "string",
+      "title": "Clamp page limits",
+      "description": "Cap pages at 100 items (true, default). Set false to reject larger limits.",
+      "default": ""
+    }
+  },
   "mcpServers": {
     "mitre-cwe-mcp-server": {
       "command": "npx",
       "args": ["-y", "@cyanheads/mitre-cwe-mcp-server"],
       "env": {
+        "CWE_CACHE_DIR": "${user_config.CWE_CACHE_DIR}",
+        "CWE_CLAMP_LIMITS": "${user_config.CWE_CLAMP_LIMITS}",
         "MCP_TRANSPORT_TYPE": "stdio"
       }
     }

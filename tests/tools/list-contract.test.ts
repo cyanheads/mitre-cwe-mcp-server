@@ -2,7 +2,6 @@
  * @fileoverview Search and view contracts through acquired catalog fixtures and both client surfaces.
  * @module tests/tools/list-contract.test
  */
-import { readFileSync } from 'node:fs';
 import { z } from '@cyanheads/mcp-ts-core';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import fc from 'fast-check';
@@ -279,6 +278,56 @@ describe('complete local search and view contracts', () => {
       expect(structuredNotice(miss)).toContain('fewer terms');
       expect(copied(miss, 'notice')).toEqual([structuredNotice(miss)]);
     }
+  });
+
+  it('retains CAPEC title and description alias ranks when extended text repeats them literally', async () => {
+    await disposeCatalogService();
+    const extended = '<Extended_Description>Hardcoded.</Extended_Description>';
+    await load(undefined, undefined, (xml) =>
+      xml.replace(
+        '</Attack_Patterns>',
+        [
+          pattern(9001, 'Example', 'Hardcoded.'),
+          pattern(9002, 'Example', 'Hard-coded.', extended),
+          pattern(9003, 'Hard-coded', 'Example.', extended),
+          '</Attack_Patterns>',
+        ].join(''),
+      ),
+    );
+    const result = await runToolContract(cweSearchAttackPatterns, { filter: 'hardcoded' });
+    expect(copied(result, 'id')).toEqual(['CAPEC-9003', 'CAPEC-9001', 'CAPEC-9002']);
+  });
+
+  it('searches CAPEC extended descriptions across fields and keeps retry guidance viable', async () => {
+    await disposeCatalogService();
+    const extended =
+      '<Extended_Description><xhtml:p>Transfer-<xhtml:strong>Encoding</xhtml:strong></xhtml:p><xhtml:p>Content-Length</xhtml:p></Extended_Description>';
+    await load(undefined, undefined, (xml) =>
+      xml.replace(
+        '</Attack_Patterns>',
+        [
+          pattern(9010, 'Framing', 'Example.', extended + mapping(10, '1059')),
+          pattern(9011, 'Other', 'Transfer-Encoding.'),
+          pattern(9012, 'Transfer-Encoding', 'Example.'),
+          pattern(9013, 'Old', 'Example.', extended, 'Deprecated'),
+          '</Attack_Patterns>',
+        ].join(''),
+      ),
+    );
+    const search = (filter: string, extra = {}) =>
+      runToolContract(cweSearchAttackPatterns, { filter, ...extra });
+    const hits = await search('Transfer-Encoding');
+    const ids = ['CAPEC-9012', 'CAPEC-9011', 'CAPEC-9010'];
+    expect(copied(hits, 'id')).toEqual([...ids, 'CWE-10']);
+    expect(hits.structuredContent).toMatchObject({ results: ids.map((id) => ({ id })) });
+    expect(
+      copied(await search('Framing transferencoding contentlength', { cweId: '10' }), 'id'),
+    ).toContain('CAPEC-9010');
+    expect(structuredNotice(await search('contentlength missing'))).toContain('fewer terms');
+    expect(structuredNotice(await search('Old Content-Length'))).toContain('includeInactive');
+    expect(copied(await search('Old Content-Length', { includeInactive: true }), 'id')).toEqual([
+      'CAPEC-9013',
+    ]);
   });
 
   it('folds dotted i only once when searching plain catalog text', async () => {
@@ -1289,7 +1338,7 @@ describe('complete local search and view contracts', () => {
       });
   });
 
-  it('caps pages at 100, accepts a submitted ceiling of 1000 and continues the remaining source order', async () => {
+  it('caps pages at 100 and continues the remaining source order', async () => {
     const w = await runToolContract(cweSearchWeaknesses, { filter: 'Bulk', limit: 1000 });
     const a = await runToolContract(cweSearchAttackPatterns, { filter: 'Bulk', limit: 101 });
     const v = await runToolContract(cweGetView, { id: '1000', limit: 101 });
@@ -1354,7 +1403,8 @@ describe('complete local search and view contracts', () => {
       [cweGetView, { id: '1000' }],
     ] as const) {
       expect(definition.input.safeParse({ ...args, limit: 1000 }).success).toBe(true);
-      for (const limit of [0, 1001, 1.5])
+      expect(definition.input.safeParse({ ...args, limit: 1001 }).success).toBe(true);
+      for (const limit of [0, Number.MAX_SAFE_INTEGER + 1, 1.5])
         expect(definition.input.safeParse({ ...args, limit }).success).toBe(false);
     }
   });
@@ -1939,17 +1989,14 @@ describe('descriptionPreview first sentence', () => {
   });
 
   it('never previews a fragment of a normalized description', () => {
-    const fixture = readFileSync(
-      new URL('../fixtures/catalog/cwe-normalization.xml', import.meta.url),
-      'utf8',
-    );
     const normalized = (xhtml: string) =>
       parseCweCatalog(
-        fixture.replace(
-          '<Description>Sparse description.</Description>',
-          `<Description>${xhtml}</Description>`,
-        ),
-      ).weaknesses.get('CWE-20')?.description ?? '';
+        `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" xmlns:xhtml="http://www.w3.org/1999/xhtml" Version="4.test" Date="2026-04-30">
+          <Weaknesses><Weakness ID="20" Name="Preview" Status="Incomplete"><Description>${xhtml}</Description></Weakness></Weaknesses>
+          <Categories><Category ID="900" Name="Group" Status="Stable"><Summary>Group.</Summary></Category></Categories>
+          <Views><View ID="1000" Name="Navigation" Type="Graph" Status="Stable"><Members/></View></Views>
+        </Weakness_Catalog>`,
+      ).weaknesses.get('CWE-20')!.description;
     const words = fc
       .array(fc.constantFrom('Foo', 'bar', 'a.', 'B.', 'e.g.', '.NET', '1.', '(', ')', '[', ']'), {
         minLength: 1,

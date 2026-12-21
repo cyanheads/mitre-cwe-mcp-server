@@ -122,6 +122,9 @@ function hydrate(raw: RawNode, snapshot: CatalogSnapshot): HierarchyNode {
     ...(known && 'abstraction' in known && known.abstraction !== undefined
       ? { abstraction: known.abstraction }
       : {}),
+    ...(known && 'mappingNotes' in known && known.mappingNotes?.usage !== undefined
+      ? { mappingUsage: known.mappingNotes.usage }
+      : {}),
   };
 }
 

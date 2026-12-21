@@ -35,9 +35,9 @@ async function load(version = '4.hierarchy') {
   const rows = Array.from(
     { length: 110 },
     (_, index) =>
-      `<Weakness ID="${index + 1}" Name="Known ${index + 1}" Status="Stable" Abstraction="Base"><Description>Record.</Description></Weakness>`,
+      `<Weakness ID="${index + 1}" Name="Known ${index + 1}" Status="Stable" Abstraction="Base"><Description>Record.</Description>${index === 1 ? '<Mapping_Notes><Usage>Allowed-with-Review</Usage></Mapping_Notes>' : ''}</Weakness>`,
   ).join('');
-  const cwe = `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" Version="${version}" Date="2026-04-30"><Weaknesses>${rows}</Weaknesses><Categories><Category ID="900" Name="Group" Status="Stable"><Summary>Group.</Summary></Category></Categories><Views><View ID="1000" Name="Navigation" Type="Graph" Status="Stable"><Members/></View><View ID="1001" Name="Alternate" Type="Graph" Status="Stable"><Members/></View></Views></Weakness_Catalog>`;
+  const cwe = `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" Version="${version}" Date="2026-04-30"><Weaknesses>${rows}</Weaknesses><Categories><Category ID="900" Name="Group" Status="Stable"><Summary>Group.</Summary><Mapping_Notes><Usage>Prohibited</Usage></Mapping_Notes></Category></Categories><Views><View ID="1000" Name="Navigation" Type="Graph" Status="Stable"><Members/></View><View ID="1001" Name="Alternate" Type="Graph" Status="Stable"><Members/></View></Views></Weakness_Catalog>`;
   const capec =
     '<Attack_Pattern_Catalog xmlns="http://capec.mitre.org/capec-3" Version="3.hierarchy" Date="2023-01-24"><Attack_Patterns><Attack_Pattern ID="1" Name="Pattern" Status="Stable" Abstraction="Standard"><Description>Record.</Description></Attack_Pattern></Attack_Patterns></Attack_Pattern_Catalog>';
   const request: HttpRequest = async (url) => {
@@ -54,7 +54,7 @@ const fixture = <T = unknown>(name: string): T =>
   JSON.parse(readFileSync(new URL(`../fixtures/hierarchy/${name}.json`, import.meta.url), 'utf8'));
 type Tree = { Data: { ViewID: string }; Parents: Tree[] | null };
 type Page = {
-  nodes: { id: string; viewId: string }[];
+  nodes: { id: string; viewId: string; mappingUsage?: string }[];
   edges: { parentId: string; childId: string; viewId: string }[];
   pagination: { total: number; nextCursor?: string };
 };
@@ -234,6 +234,37 @@ describe('cwe_get_hierarchy public contracts', () => {
     expect(urls).toEqual(['https://cwe-api.mitre.org/api/v1/cwe/1/children?view=1000']);
   });
 
+  it('leaves usage absent for views and sparse or unrecognized records', async () => {
+    body = [raw(3), raw(999), { ...raw(1000), Type: 'view' }];
+    const wire = await call({ direction: 'parents' });
+    expect(wire.structuredContent).toMatchObject({
+      nodes: [{ id: 'CWE-1' }, { id: 'CWE-3' }, { id: 'CWE-999' }, { id: 'CWE-1000' }],
+      notice: expect.stringContaining('source drift'),
+    });
+    for (const node of (wire.structuredContent as Page).nodes)
+      expect(node).not.toHaveProperty('mappingUsage');
+    expect(lines(wire)).not.toContain('**mappingUsage**');
+  });
+
+  it('hydrates a category parent and the same root with and without edges', async () => {
+    body = [{ ...raw(900), Type: 'category' }];
+    const parents = await call({ id: '2', direction: 'parents' });
+    expect(parents.structuredContent).toMatchObject({
+      nodes: [
+        { id: 'CWE-2', mappingUsage: 'Allowed-with-Review' },
+        { id: 'CWE-900', type: 'category', mappingUsage: 'Prohibited' },
+      ],
+    });
+    expect(lines(parents)).toContain('> Prohibited');
+    body = [];
+    const empty = await call({ id: '2' });
+    expect(empty.structuredContent).toMatchObject({
+      edges: [],
+      nodes: [{ id: 'CWE-2', mappingUsage: 'Allowed-with-Review' }],
+    });
+    expect(lines(empty)).toContain('> Allowed-with-Review');
+  });
+
   it('pages edges by count and keeps every page endpoint', async () => {
     const first = await call({ limit: 1000 });
     expect(first.isError).not.toBe(true);
@@ -265,10 +296,10 @@ describe('cwe_get_hierarchy public contracts', () => {
       }
       cursor = data.pagination.nextCursor;
       expect(seen.length).toBeLessThanOrEqual(105);
-      if (cursor) wire = await call({ limit: 1000, cursor });
+      if (cursor) wire = await call({ limit: 1001, cursor });
     } while (cursor);
     expect(seen).toEqual(Array.from({ length: 105 }, (_, i) => `CWE-${i + 2}`));
-    for (const limit of [0, 1001, 1.5])
+    for (const limit of [0, Number.MAX_SAFE_INTEGER + 1, 1.5])
       expect((await call({ limit })).structuredContent).toMatchObject({
         error: { code: JsonRpcErrorCode.InvalidParams },
       });
@@ -329,6 +360,10 @@ describe('cwe_get_hierarchy public contracts', () => {
       expect(new Set(keys(data))).toEqual(endpoints(data));
       expect(content).toContain(edgeText(data.edges[0]!));
       expect(content).toContain('source drift');
+      expect(data.nodes.filter((node) => 'mappingUsage' in node)).toMatchObject([
+        { id: 'CWE-2', mappingUsage: 'Allowed-with-Review' },
+      ]);
+      expect(content.match(/\*\*mappingUsage\*\*\n\n> Allowed-with-Review/g)).toHaveLength(1);
     }
     expect(urls[0]).toBe('https://cwe-api.mitre.org/api/v1/cwe/1/descendants');
   });

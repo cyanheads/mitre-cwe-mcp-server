@@ -2,10 +2,13 @@
  * @fileoverview Count-limited pages and complete large detail batches on both client surfaces.
  * @module tests/tools/count-pagination.test
  */
+
+import { z } from '@cyanheads/mcp-ts-core';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { strToU8, zipSync } from 'fflate';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cweGetAttackPattern } from '@/mcp-server/tools/definitions/cwe-get-attack-pattern.tool.js';
+import { cweGetHierarchy } from '@/mcp-server/tools/definitions/cwe-get-hierarchy.tool.js';
 import { cweGetView } from '@/mcp-server/tools/definitions/cwe-get-view.tool.js';
 import { cweGetWeakness } from '@/mcp-server/tools/definitions/cwe-get-weakness.tool.js';
 import { cweListReference } from '@/mcp-server/tools/definitions/cwe-list-reference.tool.js';
@@ -71,10 +74,77 @@ async function serve(weaknesses: string, views: string, patterns: string) {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await disposeCatalogService();
 });
 
 describe('complete count-limited responses', () => {
+  it('requires a positive safe integer on every paged tool', () => {
+    for (const [tool, args] of [
+      [cweSearchWeaknesses, {}],
+      [cweSearchAttackPatterns, {}],
+      [cweGetView, { id: '1000' }],
+      [cweGetHierarchy, { id: '79', direction: 'parents' }],
+      [cweListReference, { topic: 'views' }],
+    ] as const) {
+      const schema = z.toJSONSchema(tool.input, { io: 'input' }).properties?.limit;
+      expect(schema).toMatchObject({ type: 'integer', default: 20, minimum: 1 });
+      expect(schema).not.toHaveProperty('maximum');
+      for (const limit of [1, 100, 101, 1000, 1001, Number.MAX_SAFE_INTEGER])
+        expect(tool.input.safeParse({ ...args, limit }).success).toBe(true);
+      for (const limit of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '101', null, true, [], {}])
+        expect(tool.input.safeParse({ ...args, limit }).success).toBe(false);
+    }
+  });
+
+  it('advertises and enforces the same strict ceiling when clamping is off', async () => {
+    vi.stubEnv('CWE_CLAMP_LIMITS', 'false');
+    vi.resetModules();
+    const { cweSearchWeaknesses: strict } = await import(
+      '@/mcp-server/tools/definitions/cwe-search-weaknesses.tool.js'
+    );
+    expect(z.toJSONSchema(strict.input, { io: 'input' }).properties?.limit).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      default: 20,
+      maximum: 100,
+    });
+    expect(strict.input.parse({ limit: 100 }).limit).toBe(100);
+    const rejected = await runToolContract(strict, { limit: 101 });
+    expect(rejected.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_arguments' } },
+    });
+    expect(lines(rejected).join(' ')).toContain('100');
+  });
+
+  it('continues across oversized requests only when the effective count stays fixed', async () => {
+    await load('Short.', 201);
+    let cursor: string | undefined;
+    for (const [limit, first, shown] of [
+      [1001, 1, 100],
+      [Number.MAX_SAFE_INTEGER, 101, 100],
+      [101, 201, 1],
+    ] as const) {
+      const wire = await runToolContract(cweSearchWeaknesses, { limit, cursor });
+      const page = wire.structuredContent as Page;
+      expect(page.pagination).toMatchObject({ total: 201, shown, hasMore: first !== 201 });
+      expect(page.results?.[0]?.id).toBe(`CWE-${first}`);
+      expect(lines(wire)).toContain(`> CWE-${first}`);
+      expect(page).toHaveProperty('appliedFilters.limit', 100);
+      expect(page).toHaveProperty('notice', expect.stringContaining('capped at 100'));
+      expect(lines(wire).join(' ')).toContain('capped at 100');
+      cursor = page.pagination.nextCursor;
+      if (cursor) {
+        const bad = await runToolContract(cweSearchWeaknesses, { limit: 99, cursor });
+        expect(bad.structuredContent).toMatchObject({
+          error: { data: { reason: 'invalid_cursor', retryable: false } },
+        });
+        expect(lines(bad).join(' ')).toContain('without cursor');
+      }
+    }
+    expect(cursor).toBeUndefined();
+  });
+
   it.each(['reference', 'weaknesses', 'patterns'] as const)(
     'delivers large %s pages at the requested count and exhausts them in order',
     async (kind) => {

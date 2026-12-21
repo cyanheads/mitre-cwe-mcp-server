@@ -29,6 +29,13 @@
           "default": "info"
         },
         {
+          "name": "CWE_CLAMP_LIMITS",
+          "description": "Cap pages at 100 items (true, default). Set false to reject larger limits.",
+          "format": "string",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
           "name": "CWE_CACHE_DIR",
           "description": "Directory for the last good MITRE catalog downloads, loaded at start without waiting on MITRE. Defaults to mitre-cwe-mcp-server under the user cache directory.",
           "format": "string",
@@ -86,6 +93,13 @@
           "format": "string",
           "isRequired": false,
           "default": "info"
+        },
+        {
+          "name": "CWE_CLAMP_LIMITS",
+          "description": "Cap pages at 100 items (true, default). Set false to reject larger limits.",
+          "format": "string",
+          "isRequired": false,
+          "default": "true"
         },
         {
           "name": "CWE_CACHE_DIR",
