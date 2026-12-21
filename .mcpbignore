@@ -10,6 +10,8 @@
 /wrangler.toml
 /biome.json
 /tsconfig*.json
+/.tsbuildinfo*
+/.vitest/
 /vitest.config.ts
 /coverage/
 /tests/

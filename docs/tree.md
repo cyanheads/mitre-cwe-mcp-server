@@ -1,6 +1,6 @@
 # mitre-cwe-mcp-server - Directory Structure
 
-Generated on: 2026-11-11 12:17:58
+Generated on: 2026-12-21 15:12:43
 
 ```text
 mitre-cwe-mcp-server/
@@ -219,6 +219,7 @@ mitre-cwe-mcp-server/
 ├── bun.lock
 ├── bunfig.toml
 ├── CHANGELOG.md
+├── CITATION.cff
 ├── CLAUDE.md
 ├── devcheck.config.json
 ├── Dockerfile
@@ -232,6 +233,7 @@ mitre-cwe-mcp-server/
 ├── THIRD_PARTY_NOTICES.md
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 
