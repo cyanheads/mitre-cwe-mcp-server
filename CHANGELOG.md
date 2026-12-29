@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.3.2](changelog/0.3.x/0.3.2.md) — 2026-12-28
+
+Annual CWE Top 25 views now include MITRE’s rankings and links to source tables. Catalog search covers more CWE text, and empty hierarchy results point to recorded relationships.
+
 ## [0.3.1](changelog/0.3.x/0.3.1.md) — 2026-12-21
 
 CWE relations retain named chain IDs and CAPEC search finds terms that appear only in extended descriptions.
