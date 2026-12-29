@@ -1,6 +1,6 @@
 # mitre-cwe-mcp-server - Directory Structure
 
-Generated on: 2026-12-21 15:12:43
+Generated on: 2026-12-29 04:11:56
 
 ```text
 mitre-cwe-mcp-server/
@@ -134,7 +134,6 @@ mitre-cwe-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -155,7 +154,8 @@ mitre-cwe-mcp-server/
 │   │       │   └── cwe-search-weaknesses.tool.ts
 │   │       ├── catalog-schemas.ts
 │   │       ├── detail-projection.ts
-│   │       └── shared.ts
+│   │       ├── shared.ts
+│   │       └── top25-rankings.ts
 │   ├── services/
 │   │   ├── catalog/
 │   │   │   ├── acquisition.ts
@@ -164,6 +164,7 @@ mitre-cwe-mcp-server/
 │   │   │   ├── catalog-service.ts
 │   │   │   ├── hierarchy-service.ts
 │   │   │   ├── markdown-escape.ts
+│   │   │   ├── search-matcher.ts
 │   │   │   ├── types.ts
 │   │   │   ├── view-filter.ts
 │   │   │   └── xml-normalization.ts
@@ -189,7 +190,8 @@ mitre-cwe-mcp-server/
 │   │       └── cwe-79-parents.json
 │   ├── helpers/
 │   │   ├── commonmark.ts
-│   │   └── cpu-timing.ts
+│   │   ├── cpu-timing.ts
+│   │   └── property-runs.ts
 │   ├── scripts/
 │   │   └── bundle-agent-docs.test.ts
 │   ├── services/
@@ -208,7 +210,8 @@ mitre-cwe-mcp-server/
 │       ├── hierarchy-contract.test.ts
 │       ├── link-format.test.ts
 │       ├── list-contract.test.ts
-│       └── schema8-contract.test.ts
+│       ├── schema8-contract.test.ts
+│       └── view-sources.test.ts
 ├── .dockerignore
 ├── .env.example
 ├── .gitattributes

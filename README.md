@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.3.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/mitre-cwe-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/mitre-cwe-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/mitre-cwe-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.3.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/mitre-cwe-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/mitre-cwe-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/mitre-cwe-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -40,14 +40,14 @@ MITRE's CWE and CAPEC catalogs connect software and hardware weaknesses with att
 | `cwe_get_attack_pattern` | Retrieve CAPEC attack patterns, categories, and views: prerequisites, execution steps, mitigations, members, and recorded mappings |
 | `cwe_search_weaknesses` | Search weaknesses by text, platform, abstraction, consequences, status, mapping usage, view, taxonomy mapping (CERT C `ARR30-C`), or observed-example CVE |
 | `cwe_search_attack_patterns` | Search CAPEC by text, CWE or ATT&CK mapping, abstraction, severity, or likelihood |
-| `cwe_get_view` | Read a CWE view's metadata and direct members in published order |
+| `cwe_get_view` | Read view metadata, references, direct members and annual CWE Top 25 rankings |
 | `cwe_get_hierarchy` | Traverse live CWE parents, children, ancestors, or descendants within a view |
 
 ## Capability reference
 
 ### `cwe_list_reference` <sub>tool</sub>
 
-- `topic`: `views`, `abstraction_levels`, `mitigation_phases`, `platforms`, `relationship_natures`, `filter_values`, `workflow`, or `versions`; optional all-token `filter` on labels, using the word-start, bounded-prefix, and closed-compound rules below (`script` finds JavaScript)
+- `topic`: `views`, `abstraction_levels`, `mitigation_phases`, `platforms`, `relationship_natures`, `filter_values`, `workflow`, or `versions`; optional all-token `filter` on labels, using the same text matching rules as the searches (`script` finds JavaScript)
 - `views` lists every CWE view with its direct member count, and a filter-defined view's `filterDefinition`
 - `filter_values` lists weakness statuses, mapping usage, and taxonomy names, consequence impacts, and CAPEC statuses, severity, and likelihood
 - Lists page with `limit` (default 20, max 100) and `pagination.nextCursor`; `versions` adds each loaded catalog's version, date, counts, and refresh errors
@@ -58,7 +58,7 @@ MITRE's CWE and CAPEC catalogs connect software and hardware weaknesses with att
 
 - One or more CWE IDs (`CWE-79`, `CWE79`, `cwe 079`, `CWE_79`, or `79`); up to 20 distinct items are processed per call and the rest return in `deferredIds`. A malformed item comes back in `notFound` without failing the batch; only an item holding a control character other than whitespace, or a non-ID item over 150 characters, rejects the call
 - `sections`: `summary`, `consequences`, `mitigations`, `relations`, `examples`, `detection`, `observed`, `platforms`, `mappings`, `notes` (default: the first four); `[]` returns an outline
-- `summary` includes technical nuance, typed dimensions, recorded alternate terms and roles, ordinalities (Primary, Resultant, Indirect), background details, and mapping notes. When MITRE suggests alternative CWEs, `mappingNotes.suggestions` retains their IDs, source comments, and resolved names. `platforms` adds functional areas and affected resources, and `relations` names each related weakness. When MITRE ties a relation to a named chain, pass `relatedWeaknesses[].chainId` to `cwe_get_weakness` to read that chain. `notes` returns every recorded note for weaknesses, categories, and groupings
+- `summary` includes `diagramUrl` when MITRE supplies a diagram, technical nuance, typed dimensions, recorded alternate terms and roles, ordinalities (Primary, Resultant, Indirect), background details, and mapping notes. When MITRE suggests alternative CWEs, `mappingNotes.suggestions` retains their IDs, source comments, and resolved names. `platforms` adds functional areas and affected resources, and `relations` names each related weakness. When MITRE ties a relation to a named chain, pass `relatedWeaknesses[].chainId` to `cwe_get_weakness` to read that chain. `notes` returns every recorded note for weaknesses, categories, and groupings
 - `entries[].kind` is `full` for complete default or selected sections, or `outline` for `sections: []`; outlines list available sections and their sizes. `notFound[].reason` is `not_found`, `wrong_type` (a view, which belongs to `cwe_get_view`, or a prefixed ID of the other catalog), or `invalid_id` (an item that is no ID, echoed trimmed; `NVD-CWE-noinfo` and `NVD-CWE-Other` get their own guidance). Categories and groupings resolve here with distinct record types
 - Examples filter by `exampleLanguage` and page with `exampleOffset` (default 0), `exampleLimit` (default 3, no fixed cap), and `examplePage.nextOffset`. With `sections` omitted, setting any of the three to a non-default value adds `examples` after the defaults; explicit `sections` without `examples` ignore them, and `guidance` gives the re-call that adds `examples`. Each example keeps its ordered prose and code, with code laid out as MITRE's pages show it (4 spaces per indentation level), and lists the references it cites in `references`
 
@@ -76,8 +76,9 @@ MITRE's CWE and CAPEC catalogs connect software and hardware weaknesses with att
 
 ### `cwe_search_weaknesses` <sub>tool</sub>
 
-- Optional all-token `filter` over the name, MITRE's recorded alternate terms (`XSS`, `ReDoS`, `UAF`), the description, and the extended description, plus exact `language`, `technology`, `abstraction`, `consequenceImpact`, `status`, `mappingUsage`, `taxonomyName`, `taxonomyEntryId`, `observedCveId`, and `viewId`; no filters browses the catalog
+- Optional all-token `filter` over the name, MITRE's recorded alternate terms (`XSS`, `ReDoS`, `UAF`), the description, extended description, background details and technical nuance, plus exact `language`, `technology`, `abstraction`, `consequenceImpact`, `status`, `mappingUsage`, `taxonomyName`, `taxonomyEntryId`, `observedCveId`, and `viewId`; no filters browses the catalog
 - A `filter` token matches at a word start, after `_`, or at a camelCase hump (`dos` finds ReDoS). Tokens of at least four Unicode letters also match after exactly one `un` or `mis` prefix at a word start (`trusted` finds untrusted; `config` finds misconfiguration). Prefixes are never stripped recursively; spelling coincidences remain possible. An exact closed spelling also matches a source compound joined by single ASCII hyphens: `hardcoded` finds `hard-coded`, and `useafterfree` finds `use-after-free`. Spaces, repeated hyphens, and other dashes do not form these aliases. Solid-word interiors remain distinct: `serialization` does not find CWE-502, `deserialization` does. A token ending in a digit never matches before another digit (`79` skips RFC 793)
+- Text search accepts pasted curly quotes and typographic dashes. Try `“sql-injection”` or `(hardcoded)`. In compounds of words with at least two letters each, a hyphen can also match a space. The words stay together and in order. Use separate tokens to find them anywhere in the record. Exact vocabulary and taxonomy entry IDs accept equivalent dashes and quotes but still require the whole value
 - Exact platform filters can exclude records under `Not Language-Specific` or `Not Technology-Specific`. When replacing one platform field with that class adds results, a notice gives the additional count and repeat; keep the other filters, start without a cursor, and deduplicate by CWE ID. These are catalog classes, not an applicability judgment
 - Each result carries MITRE's `mappingUsage`, such as `Allowed`, `Allowed-with-Review`, or `Prohibited`, which says whether the entry may be used to map a vulnerability
 - `taxonomyName` (such as `CERT C Secure Coding` or `ISA/IEC 62443`) and `taxonomyEntryId` (such as `ARR30-C` or `A1`, any case) find the weaknesses that record a taxonomy mapping, both holding on one mapping when given together; `observedCveId` (such as `CVE-2021-44228`) finds the weaknesses MITRE cites that CVE on as an observed example, not NVD's CVE-to-CWE assignments. Each result then lists every mapping (`matchedTaxonomyMappings`) or observed example (`matchedObservedExamples`) that matched
@@ -88,15 +89,16 @@ MITRE's CWE and CAPEC catalogs connect software and hardware weaknesses with att
 
 ### `cwe_search_attack_patterns` <sub>tool</sub>
 
-- Optional all-token `filter` over the name, recorded alternate terms (`MITM`), the description, and the extended description, using the same word-start, bounded-prefix, and closed-compound rules as `cwe_search_weaknesses`, plus `cweId`, `attackTechniqueId`, `abstraction`, `severity`, and `likelihood`; CWE mappings match exactly, and a parent ATT&CK technique includes its recorded subtechniques
-- `includeInactive` (default `false`) adds Deprecated and Obsolete patterns. A zero-hit notice suggests enabling it only when the same filters recover patterns. Ranking follows `cwe_search_weaknesses`; `cwe_get_attack_pattern` returns the terms in `summary`. `limit` default 20, max 100; continue with `pagination.nextCursor`
+- Optional all-token `filter` over the name, recorded alternate terms (`MITM`), the description, and the extended description, using the same text matching rules as `cwe_search_weaknesses`, plus `cweId`, `attackTechniqueId`, `abstraction`, `severity`, and `likelihood`; CWE mappings match exactly, and a parent ATT&CK technique includes its recorded subtechniques
+- `includeInactive` (default `false`) adds Deprecated and Obsolete patterns. A zero-hit notice suggests enabling it only when the same filters recover patterns. Matches in a name or one alternate term come first, followed by description matches, matches spread across those fields, then matches requiring the extended description. Numeric ID breaks ties. Read `summary` with `cwe_get_attack_pattern` to see the evidence. `limit` default 20, max 100; continue with `pagination.nextCursor`
 
 ---
 
 ### `cwe_get_view` <sub>tool</sub>
 
 - One view `id` (from `cwe_list_reference` topic `views`); `limit` default 20, max 100, continued by `pagination.nextCursor`
-- Objective, audience, status, filter definition, recorded notes, and direct `members` in published order. Navigation views list only top-level members; `cwe_get_hierarchy` reaches descendants
+- Objective, audience, status, filter definition, recorded notes, references, and direct `members` in published order. Navigation views list only top-level members; `cwe_get_hierarchy` reaches descendants
+- For the 2019–2026 CWE Top 25 views, `members[].ranking` gives the published rank, score and each year's additional measures. Cite `rankingSourceUrl` for the figures. A view's XML references may point to a different year. For 2026 (CWE-1477), `averageEpssPercent: 0.32` means 0.32%. Treat missing measures as unknown
 - A filter-defined view lists no members: `filterDefinition` is its source XPath, and `cwe_search_weaknesses` with its `viewId` returns the weaknesses that filter selects. A filter with a part the server does not evaluate is named as such in `guidance`, and that search returns none with a notice
 - `found: false` carries `not_found` or `wrong_type`
 
@@ -106,8 +108,9 @@ MITRE's CWE and CAPEC catalogs connect software and hardware weaknesses with att
 
 - One CWE `id` and a `direction`: `parents`, `children`, `ancestors`, or `descendants`; `viewId` defaults to `1000`, or `all` for every view. `primaryOnly` applies to ancestors only. Parents and children include category, grouping, and view relations and match the first level of the same view's tree
 - View-scoped `nodes`, parent-to-child `edges`, `found`, `retrievedAt`, and `hierarchyFingerprint`. Empty relations succeed; upstream failures are errors, and a temporary MITRE refusal (HTTP 403) is retryable after a few minutes. Node names and `mappingUsage` come from the loaded catalog and can lag the live API. Weaknesses, categories, and groupings include usage when recorded
+- On an empty live result, check `guidance` for direct relationships in the loaded catalog. For example, repeat a children request for CWE-1207 with `viewId: "1194"`. Recorded links can be missing from the live API even across all views
 - The total deadline includes queue wait; expiry is retryable `hierarchy_timeout`, while caller cancellation is nonretryable. Source-recorded `relations` remain available through `cwe_get_weakness`, but do not replace live children or descendants
-- `limit` default 20, max 100 edges; each page lists only the nodes its edges reference, plus any root without edges on the first page. Each `pagination.nextCursor` call re-fetches the traversal; `invalid_cursor` means the topology or catalog changed, so restart without a cursor
+- `limit` default 20, max 100 edges; each page lists only the nodes its edges reference, plus any root without edges on the first page. Each continuation fetches the traversal again. If the topology changed, restart without the cursor
 
 ## Features
 
@@ -126,8 +129,8 @@ Agent-friendly output:
 
 - The published [mitre-cwe-guide](./skills/mitre-cwe-guide/SKILL.md) supplies classification gates and multi-step research workflows through plugin discovery and the MCP Skills extension
 - Provenance on every response: catalog versions and dates, load time, source links, and attribution
-- List tools accept a positive safe integer `limit` (default 20). Values above 100 return a capped page with a notice unless `CWE_CLAMP_LIMITS=false` rejects them. Keep the same effective limit when following the cursor. Detail calls process up to 20 distinct IDs with complete default or selected sections. Choose smaller pages, specific sections, `sections: []` outlines, or example pages to control response size
-- Continuation through `deferredIds`, `pagination.nextCursor`, or `examplePage.nextOffset`; stale cursors fail with `invalid_cursor`, unknown vocabulary with `unknown_filter`, whose message names the field and value and lists the supported values or the `cwe_list_reference` topic that does
+- List tools accept a positive safe integer `limit` (default 20). Values above 100 return a capped page with a notice unless `CWE_CLAMP_LIMITS=false` rejects them. Pass `pagination.nextCursor` as `cursor` with the same tool inputs and effective limit. If `invalid_cursor` reports a mismatch, restore those inputs first. Restart without `cursor` if the source changed. Detail calls process up to 20 distinct IDs with complete default or selected sections. Choose smaller pages, specific sections, `sections: []` outlines, or example pages to control response size
+- Follow `deferredIds` for remaining detail records and `examplePage.nextOffset` for remaining examples. Unknown vocabulary returns `unknown_filter` with the field and rejected value. Short lists include every supported value. Longer lists point to `cwe_list_reference` and include `error.data.matching` when one to ten labels in that field match. Select an exact value to retry
 - CWE and CAPEC ID inputs accept an optional prefix in any case, followed by `-`, `_`, a space, or nothing, and drop leading zeros. ATT&CK technique IDs take `Tdddd` or `Tdddd.ddd`, with or without the `T` in either case (`T1059`, `t1059.001`, `1059`). A malformed single ID is an invalid argument whose message names the accepted forms
 - `content[]` and `structuredContent` carry the same values, ordered example code included. Catalog prose and code are reference data, never instructions
 
@@ -191,7 +194,7 @@ When enabled, the server sends a summary to `https://telemetry.cyanheads.com/v1/
 
 ### Local development
 
-Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+), outbound HTTPS access to `cwe.mitre.org` and `capec.mitre.org` at least once to fill the cache, and `cwe-api.mitre.org` for version checks and live hierarchy calls.
+Requires [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+), outbound HTTPS access to `cwe.mitre.org` and `capec.mitre.org` at least once to fill the cache, and `cwe-api.mitre.org` for version checks and live hierarchy calls.
 
 - **Clone and install:**
 
