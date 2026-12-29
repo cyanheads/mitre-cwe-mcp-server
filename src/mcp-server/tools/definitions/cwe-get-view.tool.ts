@@ -5,7 +5,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { compileViewFilter, getCatalogService } from '@/services/index.js';
-import { dimensionsSchema, notesSchema } from '../catalog-schemas.js';
+import { dimensionsSchema, notesSchema, referencesSchema } from '../catalog-schemas.js';
 import {
   CWE_ID,
   catalogEnrichmentTrailer,
@@ -19,12 +19,13 @@ import {
   text,
   VIEW_ID_FORMS,
 } from '../shared.js';
+import { rankingSchema, top25Rankings } from '../top25-rankings.js';
 
 /** Read one view without expanding its direct membership into descendants. */
 export const cweGetView = tool('cwe_get_view', {
   title: 'Get CWE view',
   description:
-    'Read a CWE view objective, audience, status, source filter, recorded notes, and direct members in published order. Navigation views list top-level members rather than every descendant; use cwe_get_hierarchy for navigation or cwe_search_weaknesses with viewId for weakness membership closure. A filter-defined (Implicit) view lists no members: its filterDefinition is the source XPath that defines membership, and cwe_search_weaknesses with its viewId returns the weaknesses that filter selects; when the filter has a part this server does not evaluate, the guidance says so and that search returns none with a disclosure. Unknown and non-view IDs return a structured miss. Follow nextCursor for remaining direct members.',
+    'Read a CWE view objective, audience, status, source filter, references, notes, and direct members in published order. Annual CWE Top 25 views include rank, score, and other published metrics when available. Navigation views list top-level members rather than every descendant; use cwe_get_hierarchy for navigation or cwe_search_weaknesses with viewId for weakness membership closure. A filter-defined (Implicit) view lists no members: its filterDefinition is the source XPath that defines membership, and cwe_search_weaknesses with its viewId returns the weaknesses that filter selects; when the filter has a part this server does not evaluate, the guidance says so and that search returns none with a disclosure. Unknown and non-view IDs return a structured miss. Follow nextCursor for remaining direct members.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     id: z
@@ -60,6 +61,8 @@ export const cweGetView = tool('cwe_get_view', {
       'Source XPath filter defining a filter-defined view’s membership, exactly as published.',
     ).optional(),
     notes: notesSchema.optional(),
+    references: referencesSchema.optional(),
+    rankingSourceUrl: text('MITRE annual table supplying the member rankings.').optional(),
     members: list(
       z
         .object({
@@ -73,6 +76,7 @@ export const cweGetView = tool('cwe_get_view', {
           abstraction: text('Source abstraction.').optional(),
           status: text('Source status.').optional(),
           dimensions: dimensionsSchema.optional(),
+          ranking: rankingSchema.optional(),
         })
         .describe('Direct view member.'),
       'Direct members in source order.',
@@ -88,7 +92,7 @@ export const cweGetView = tool('cwe_get_view', {
         limit: z.number().int().describe('Effective page size.'),
       })
       .describe('Applied inputs and defaults.'),
-    notice: text('Page cap disclosure.').optional(),
+    notice: text('Page cap or unavailable annual ranking disclosure.').optional(),
     totalCount: z.number().int().describe('Direct members before paging.'),
     truncated: z.boolean().describe('Whether more direct members remain.').optional(),
     shown: z.number().int().describe('Page item count.').optional(),
@@ -108,19 +112,25 @@ export const cweGetView = tool('cwe_get_view', {
     const snapshot = getCatalogService().snapshot();
     const id = normalizeId(input.id);
     const view = snapshot.cwe.views.get(id);
+    const { table, notice } = view ? top25Rankings(view) : {};
     const { output, enrichment } = pageResponse(view?.members ?? [], input, {
       binding: ['cwe_get_view', id],
       provenance: snapshot.provenance,
       appliedFilters: { id },
+      notice,
       output: (page) => {
         const common = {
           id,
-          members: page.items.map(({ dimensions, ...member }) => ({
-            ...member,
-            ...(dimensions
-              ? { dimensions: dimensions.map((dimension) => ({ ...dimension })) }
-              : {}),
-          })),
+          members: page.items.map(({ dimensions, ...member }) => {
+            const ranking = table?.byId.get(member.id);
+            return {
+              ...member,
+              ...(ranking ? { ranking: { ...ranking } } : {}),
+              ...(dimensions
+                ? { dimensions: dimensions.map((dimension) => ({ ...dimension })) }
+                : {}),
+            };
+          }),
           pagination: page.pagination,
           provenance: snapshot.provenance,
         };
@@ -134,11 +144,13 @@ export const cweGetView = tool('cwe_get_view', {
             guidance:
               'Call cwe_list_reference with topic views to find a view ID, then repeat cwe_get_view.',
           };
-        const { members: _members, audience, notes, ...metadata } = view;
+        const { members: _members, audience, notes, references, ...metadata } = view;
         return {
           ...metadata,
           ...common,
           found: true,
+          ...(table ? { rankingSourceUrl: table.url } : {}),
+          ...(references ? { references: referencesSchema.parse(references) } : {}),
           ...(audience !== undefined ? { audience: audience.map((item) => ({ ...item })) } : {}),
           ...(notes !== undefined ? { notes: notes.map((note) => ({ ...note })) } : {}),
           ...(view.members.length === 0

@@ -7,16 +7,15 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCatalogSnapshot,
   evidenceMatchers,
-  labelTokenMatcher,
   recordedEntryId,
   resolveVocabulary,
   resolveWeaknessStatus,
   searchAttackPatterns,
   searchWeaknesses,
   someTokenMatches,
-  tokenMatcher,
   weaknessesInView,
 } from '@/services/catalog/catalog-index.js';
+import { labelTokenMatcher, tokenMatcher } from '@/services/catalog/search-matcher.js';
 import type {
   AttackPattern,
   CapecCatalog,
@@ -27,7 +26,7 @@ import type {
   Weakness,
 } from '@/services/catalog/types.js';
 import { parseCapecCatalog, parseCweCatalog } from '@/services/catalog/xml-normalization.js';
-import { expectLinearTime } from '../../helpers/cpu-timing.js';
+import { cpuTiming, expectLinearTime } from '../../helpers/cpu-timing.js';
 
 const weakness = (id: number, fields: Partial<Weakness> = {}): Weakness => ({
   id: `CWE-${id}`,
@@ -390,7 +389,7 @@ describe('catalog indexes', () => {
         examples: [{ index: 0, blocks: [{ kind: 'code', language: 'Rust', text: 'code' }] }],
       }),
     ]);
-    // Eleven values name their topic, and the data lists none; ten or fewer are listed.
+    // With no suggestions, eleven values name their topic and ten or fewer are listed.
     expect(() => resolveVocabulary(data, 'languages', 'language', '*Cobol*')).toThrow(
       expect.objectContaining({
         message:
@@ -415,6 +414,29 @@ describe('catalog indexes', () => {
     );
     expect(() => resolveVocabulary(data, 'capecSeverities', 'severity', 'High')).toThrow(
       'Unknown severity "High"; supported values: none in the loaded catalog.',
+    );
+  });
+
+  it('suggests all matching values up to ten without truncating a larger set', () => {
+    const labels = Array.from({ length: 10 }, (_, i) => `Web Server ${i}`);
+    const data = snapshot([
+      weakness(1, {
+        platforms: [...labels, 'Web Based'].map((name) => ({ kind: 'technology', name })),
+      }),
+    ]);
+    const resolve = (value: string) => resolveVocabulary(data, 'technologies', 'technology', value);
+    expect(resolve('web based')).toBe('Web Based');
+    expect(() => resolve('server web')).toThrow(
+      expect.objectContaining({
+        data: expect.objectContaining({ matching: labels }),
+      }),
+    );
+    expect(() => resolve('web')).toThrow(
+      expect.objectContaining({
+        message:
+          'Unknown technology "web"; cwe_list_reference topic platforms lists the supported values.',
+        data: { field: 'technology', value: 'web', reason: 'unknown_filter', retryable: false },
+      }),
     );
   });
 
@@ -768,6 +790,47 @@ describe('catalog indexes', () => {
 });
 
 describe('tokenMatcher', () => {
+  it('keeps quoted script tags literal and does not promote a hyphenated title over a literal description', () => {
+    expect(tokenMatcher('<script>')('"<script>"')).toBe(false);
+    const data = snapshot([
+      weakness(1, { name: 'SQL injection', description: 'SQL-injection' }),
+      weakness(2, { name: 'SQL-injection' }),
+      weakness(3, { name: 'Hard-coded', extendedDescription: 'Hardcoded' }),
+      weakness(4, { description: 'Hardcoded' }),
+    ]);
+    expect(searchWeaknesses(data, { filter: 'sql-injection' }).map(({ id }) => id)).toEqual([
+      'CWE-2',
+      'CWE-1',
+    ]);
+    expect(searchWeaknesses(data, { filter: 'hardcoded' }).map(({ id }) => id)).toEqual([
+      'CWE-4',
+      'CWE-3',
+    ]);
+  });
+
+  it('matches pasted spellings without joining separated tokens or broadening technical punctuation', () => {
+    const has = labelTokenMatcher(
+      'cross-site scripting user’s hard-coded Web Server JavaScript untrusted',
+    );
+    for (const dash of '‐‑‒–—―−') expect(has(`“cross${dash}site-scripting”`)).toBe(true);
+    for (const token of ["user's", '(hardcoded)', '[script]', '{trusted}.', 'web-server'])
+      expect(has(token), token).toBe(true);
+    for (const token of [
+      'site-cross',
+      'web--server',
+      'web-script',
+      'java-s',
+      'webserver',
+      '...',
+      '?',
+    ])
+      expect(has(token), token).toBe(false);
+    expect(labelTokenMatcher('type conversion')('type-c')).toBe(false);
+    expect(labelTokenMatcher('RFC 793')('(79)')).toBe(false);
+    expect(labelTokenMatcher('inet_addr')('inet_addr()')).toBe(false);
+    expect(labelTokenMatcher('net')('.net')).toBe(false);
+    expect(labelTokenMatcher('aa '.repeat(165))('aa-'.repeat(164) + 'zz')).toBe(false);
+  });
   it.each([
     ['untrusted', 'trusted', true],
     ['misconfiguration', 'config', true],
@@ -841,7 +904,7 @@ describe('tokenMatcher', () => {
     expect(tokenMatcher('\u0130stanbul')('stanbul')).toBe(false);
   });
 
-  it('scans catalog-sized text in linear time', { timeout: 60_000 }, () => {
+  it('scans catalog-sized text in linear time', cpuTiming, () => {
     const repeat = (unit: string, length: number) => unit.repeat(Math.ceil(length / unit.length));
     const shapes: [string, string, (length: number) => string][] = [
       ['one word run', 'aaaa', (length) => `b${repeat('a', length)}`],
@@ -863,7 +926,7 @@ describe('tokenMatcher', () => {
       expectLinearTime(label, build, (text) => tokenMatcher(text)(token));
   });
 
-  it('extracts closed compound spellings in linear thread CPU time', { timeout: 60_000 }, () => {
+  it('extracts closed compound spellings in linear thread CPU time', cpuTiming, () => {
     for (const unit of ['[[[[re-', 'ab-abab-ababa1 ', 'é\u0301-ab\n', 'a-']) {
       const build = (length: number) =>
         `${unit.repeat(Math.ceil(length / unit.length))}\nUse-after-free`;
@@ -883,7 +946,7 @@ describe('tokenMatcher', () => {
         (unit) => [unit, breaks] as const,
       ),
     ),
-  )('keeps bounded prefix scans linear for %s, breaks throughout %s', (unit, breaks) => {
+  )('keeps bounded prefix scans linear for %s, breaks throughout %s', cpuTiming, (unit, breaks) => {
     const build = (length: number) =>
       `${`${unit}${breaks ? '\n' : ' '}`.repeat(Math.ceil(length / (unit.length + 1)))}\nunsafe`;
     // Warm the largest span before measuring the same matcher and regular-expression tier.

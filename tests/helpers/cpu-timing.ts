@@ -4,6 +4,12 @@
  */
 import { expect } from 'vitest';
 
+/**
+ * Vitest checks elapsed time only after synchronous code returns. Let the per-size
+ * thread CPU ceilings below stop slow scans, without charging time off the CPU.
+ */
+export const cpuTiming = { timeout: 0 } as const;
+
 /** Thread CPU milliseconds per call: the best of three samples, short calls repeated until measurable. */
 function cpuMilliseconds(run: () => unknown): number {
   let best = Number.POSITIVE_INFINITY;

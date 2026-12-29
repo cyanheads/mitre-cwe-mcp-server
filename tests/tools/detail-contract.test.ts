@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cweGetAttackPattern } from '@/mcp-server/tools/definitions/cwe-get-attack-pattern.tool.js';
@@ -791,6 +791,30 @@ describe('complete detail contracts', () => {
       expect(outline[at]?.sizeInBytes, label).toBe(expected);
       expect(copied(wire, 'sizeInBytes')[at], label).toBe(String(expected));
     }
+  });
+
+  it('suggests example code languages within a long vocabulary on both error surfaces', async () => {
+    await disposeCatalogService();
+    const languages = ['JavaScript', ...Array.from({ length: 9 }, (_, i) => `Example ${i}`)];
+    const codes = languages
+      .map((name) => `<Example_Code Language="${name}">code</Example_Code>`)
+      .join('');
+    await load(cwe.replace('</Demonstrative_Example>', `${codes}</Demonstrative_Example>`));
+    const wire = await runToolContract(cweGetWeakness, { ids: ['79'], exampleLanguage: 'script' });
+    const message =
+      'Unknown exampleLanguage "script"; matching values: JavaScript. cwe_list_reference topic platforms lists all supported values.';
+    expect(wire.isError).toBe(true);
+    expect(wire.structuredContent).toMatchObject({
+      error: {
+        message,
+        data: {
+          reason: 'unknown_filter',
+          matching: ['JavaScript'],
+          recovery: { hint: expect.stringContaining('cwe_list_reference') },
+        },
+      },
+    });
+    expect(parseMarkdown(lines(wire).join('\n')).text).toContain(message);
   });
 
   it('rejects an unknown example language whatever the sections select', async () => {
@@ -2083,7 +2107,7 @@ describe('reference and shared contracts', () => {
     }
   });
 
-  it('round-trips every trimmed single-line plain string exactly through a CommonMark parse', () => {
+  it('round-trips every trimmed single-line plain string exactly through a CommonMark parse', async () => {
     const alphabet = [...'ab1 \t\\`*_[]()<>&#;!-+=~|:./?"\'x9@', 'é', ' ', '　'];
     /**
      * A single-line plain value is trimmed where it enters (catalog values and search filters are
@@ -2093,7 +2117,7 @@ describe('reference and shared contracts', () => {
     const value = fc
       .string({ unit: fc.constantFrom(...alphabet), minLength: 1, maxLength: 48 })
       .map((candidate) => candidate.trim());
-    fc.assert(
+    await fc.assert(
       fc.property(value, (candidate) => {
         const rendered = formatCatalog({ name: candidate })[0].text;
         const parsed = parseMarkdown(rendered);

@@ -3,6 +3,14 @@
  * @module services/catalog/catalog-index
  */
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
+import {
+  aliasMatcher,
+  closedCompounds,
+  foldTypography,
+  labelTokenMatcher,
+  spellingMatcher,
+  tokenMatcher,
+} from './search-matcher.js';
 import type {
   AttackPattern,
   CapecCatalog,
@@ -287,8 +295,8 @@ export function buildCatalogSnapshot(
     },
     health: { cwe: freeze({ ...health.cwe }), capec: freeze({ ...health.capec }) },
     searchAliases: {
-      cwe: indexSearchAliases(weaknesses, cwe.searchText),
-      capec: indexSearchAliases(attackPatterns, capec.searchText),
+      cwe: indexSearchAliases(weaknesses, cwe.searchText, 'cwe'),
+      capec: indexSearchAliases(attackPatterns, capec.searchText, 'capec'),
     },
     attackPatternsByWeakness: readonlyLists(attackPatternsByWeakness),
     childrenByView: readonlyMap(
@@ -322,6 +330,10 @@ const CATEGORY_ONLY_STATUSES = 'cweCategoryOnlyStatuses';
 /** Vocabularies this short are listed in full in an `unknown_filter` message. */
 const LISTED_VOCABULARY = 10;
 
+function exactKey(value: string): string {
+  return foldTypography(value.toLowerCase());
+}
+
 /**
  * Resolve a dynamic filter without broadening it. An unknown value names the field and the value,
  * and lists a short vocabulary or names the reference topic that lists a longer one.
@@ -332,11 +344,18 @@ export function resolveVocabulary(
   field: string,
   value: string,
 ): string {
-  const normalized = value.trim().toLowerCase();
+  const normalized = exactKey(value.trim());
   const supported = snapshot.vocabulary.get(key) ?? [];
-  const match = supported.find((item) => item.toLowerCase() === normalized);
+  const match = supported.find((item) => exactKey(item) === normalized);
   if (match !== undefined) return match;
   const listed = supported.length <= LISTED_VOCABULARY;
+  const terms = tokens(value);
+  const candidates =
+    listed || !terms.length
+      ? []
+      : supported.filter((label) => terms.every(labelTokenMatcher(label)));
+  const matching =
+    candidates.length && candidates.length <= LISTED_VOCABULARY ? candidates : undefined;
   const topic = Object.entries(REFERENCE_VOCABULARIES).find(([, keys]) =>
     (keys as readonly string[]).includes(key),
   )?.[0];
@@ -344,7 +363,9 @@ export function resolveVocabulary(
     `Unknown ${field} "${value}"; ${
       listed
         ? `supported values: ${supported.length ? supported.join(', ') : 'none in the loaded catalog'}.`
-        : `cwe_list_reference topic ${topic} lists the supported values.`
+        : matching
+          ? `matching values: ${matching.join(', ')}. cwe_list_reference topic ${topic} lists all supported values.`
+          : `cwe_list_reference topic ${topic} lists the supported values.`
     }`,
     {
       reason: 'unknown_filter',
@@ -352,6 +373,7 @@ export function resolveVocabulary(
       field,
       value,
       ...(listed ? { supported } : {}),
+      ...(matching ? { matching } : {}),
     },
   );
 }
@@ -367,9 +389,9 @@ export function categoryOnlyStatuses(snapshot: CatalogSnapshot): readonly string
  * unknown status lists only the statuses weaknesses carry.
  */
 export function resolveWeaknessStatus(snapshot: CatalogSnapshot, value: string): string {
-  const normalized = value.trim().toLowerCase();
+  const normalized = exactKey(value.trim());
   return (
-    categoryOnlyStatuses(snapshot).find((status) => status.toLowerCase() === normalized) ??
+    categoryOnlyStatuses(snapshot).find((status) => exactKey(status) === normalized) ??
     resolveVocabulary(snapshot, 'cweStatuses', 'status', value)
   );
 }
@@ -449,120 +471,38 @@ function compareIds(a: { id: string }, b: { id: string }): number {
 function tokens(filter: string | undefined): string[] {
   return filter?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
 }
-/**
- * At `lastIndex`, a word start: a letter or digit after any other character, or a camelCase hump,
- * an uppercase letter after a lowercase one or between an uppercase and a lowercase one.
- */
-const WORD_START =
-  /(?<![\p{L}\p{N}])(?=[\p{L}\p{N}])|(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/uy;
-/** The next word start at or after `lastIndex`. */
-const NEXT_WORD_START = new RegExp(WORD_START.source, 'gu');
-/** At `lastIndex`, a digit. */
-const DIGIT = /\p{N}/uy;
-const WORD_LED = /^[\p{L}\p{N}]/u;
-const DIGIT_ENDED = /\p{N}$/u;
-const PREFIX_ELIGIBLE = /^\p{L}{4,}$/u;
-const COMPOUND_RUN = /[\p{L}\p{M}\p{N}-]+/gu;
-const LETTER_WORD = /^\p{L}[\p{L}\p{M}]*$/u;
-function holdsAt(pattern: RegExp, text: string, index: number): boolean {
-  pattern.lastIndex = index;
-  return pattern.test(text);
-}
 
-/**
- * The filter-token test that every text filter shares, bound to one text. A lowercased token
- * starting with a letter or digit matches at a word start: the text start, after any other
- * character (`_` included), or at a camelCase hump in the original-case text (`dos` in ReDoS, `path`
- * in XPath). A token ending in a digit never matches before a digit (`79` skips RFC 793). A token
- * starting with punctuation (`.net`, `"<script>"`) matches anywhere. The search is literal, with
- * one-character boundary tests beside it and no pattern built from the token. After a rejected
- * occurrence it resumes at the next word start, so each run of word characters is passed once.
- * Tokens of at least four Unicode letters also match after one literal un or mis prefix at an
- * existing word start. Prefixes are never stripped recursively; spelling coincidences can match.
- */
-export function tokenMatcher(text: string): (token: string) => boolean {
-  /**
-   * Lowercase with every code unit at its source position, so a boundary test reads the original
-   * case at a match. U+0130 is the one character whose lowercase is longer (i + U+0307): it folds
-   * to i here, and its lowercase folds to i in the token.
-   */
-  const folded = text.toLowerCase();
-  const lower =
-    folded.length === text.length ? folded : text.replaceAll('\u0130', 'i').toLowerCase();
-  return (raw) => {
-    const token = raw.replaceAll('i\u0307', 'i');
-    let index = lower.indexOf(token);
-    if (index === -1 || !WORD_LED.test(token)) return index !== -1;
-    const digitEnded = DIGIT_ENDED.test(token);
-    const prefixEligible = PREFIX_ELIGIBLE.test(token);
-    while (index !== -1) {
-      if (
-        (holdsAt(WORD_START, text, index) ||
-          (prefixEligible &&
-            ((lower.slice(index - 2, index) === 'un' && holdsAt(WORD_START, text, index - 2)) ||
-              (lower.slice(index - 3, index) === 'mis' &&
-                holdsAt(WORD_START, text, index - 3))))) &&
-        !(digitEnded && holdsAt(DIGIT, text, index + token.length))
-      )
-        return true;
-      NEXT_WORD_START.lastIndex = index + 1;
-      const next = NEXT_WORD_START.exec(text);
-      if (!next) return false;
-      index = lower.indexOf(token, next.index);
-    }
-    return false;
-  };
-}
-
-/** Take maximal single-hyphen chains; digit-led or digit-ended components invalidate the chain. */
-function closedCompounds(text: string): Set<string> {
-  const aliases = new Set<string>();
-  if (!text.includes('-')) return aliases;
-  for (const [run] of text.matchAll(COMPOUND_RUN)) {
-    for (const segment of run.split(/-{2,}/)) {
-      const compound = segment.replace(/^-|-$/g, '');
-      if (!compound.includes('-')) continue;
-      const words = compound.split('-');
-      if (words.every((word) => LETTER_WORD.test(word)))
-        aliases.add(words.join('').toLowerCase().replaceAll('i\u0307', 'i'));
-    }
-  }
-  return aliases;
-}
-
-function aliasMatcher(aliases: ReadonlySet<string>): (token: string) => boolean {
-  return (token) => aliases.has(token.replaceAll('i\u0307', 'i'));
-}
-
-/** Match a reference label by the literal rule or an exact closed compound spelling. */
-export function labelTokenMatcher(label: string): (token: string) => boolean {
-  const literal = tokenMatcher(label);
-  const alias = aliasMatcher(closedCompounds(label));
-  return (token) => literal(token) || alias(token);
+/** The name and each alternate term independently qualify for the highest search tier. */
+function searchTitles(name: string, text: SearchText): string[] {
+  return [name, ...(text.alternateTerms ?? [])];
 }
 
 /** Precompute aliases without storing mutable sets on the published snapshot. */
 function indexSearchAliases(
   records: ReadonlyMap<string, { name: string }>,
   texts: ReadonlyMap<string, SearchText>,
+  catalog: 'cwe' | 'capec',
 ): ReadonlyMap<string, SearchAliases> {
   const index = new Map<string, SearchAliases>();
   for (const [id, entry] of records) {
     const text = texts.get(id);
     if (!text) continue;
-    const titles = [entry.name, ...(text.alternateTerms ?? [])].map((title) => ({
+    const titles = searchTitles(entry.name, text).map((title) => ({
       text: title,
       aliases: closedCompounds(title),
     }));
     const description = closedCompounds(text.description);
-    const extended = closedCompounds(text.extendedDescription ?? '');
-    const any = new Set([...description, ...extended]);
-    for (const { aliases } of titles) for (const alias of aliases) any.add(alias);
-    if (any.size)
+    const primary = new Set(description);
+    for (const { aliases } of titles) for (const alias of aliases) primary.add(alias);
+    if (catalog === 'cwe' && text.extendedDescription)
+      for (const alias of closedCompounds(text.extendedDescription)) primary.add(alias);
+    const supporting = closedCompounds(supportingText(text, catalog) ?? '');
+    if (primary.size || supporting.size)
       index.set(
         id,
         freeze({
-          any: aliasMatcher(any),
+          primary: aliasMatcher(primary),
+          supporting: aliasMatcher(supporting),
           description: aliasMatcher(description),
           titles: titles.map(({ text, aliases }) => ({
             text,
@@ -579,18 +519,22 @@ function projection(entry: { id: string }, texts: ReadonlyMap<string, SearchText
   if (!text) throw new Error(`No search projection exists for ${entry.id}.`);
   return text;
 }
-/** Separate fields with a line break that no token holds. */
-function searchedText(entry: { name: string }, text: SearchText, includeExtended = true): string {
-  const fields = [entry.name, ...(text.alternateTerms ?? []), text.description];
-  if (includeExtended && text.extendedDescription) fields.push(text.extendedDescription);
+/**
+ * CWE's extended description has always counted in literal ranking. CAPEC's extended
+ * description and CWE's additional prose only participate when the original fields miss.
+ */
+function supportingText(text: SearchText, catalog: 'cwe' | 'capec'): string | undefined {
+  return catalog === 'cwe' ? text.supportingText : text.extendedDescription;
+}
+
+function primaryText(name: string, text: SearchText, catalog: 'cwe' | 'capec'): string {
+  const fields = searchTitles(name, text);
+  fields.push(text.description);
+  if (catalog === 'cwe' && text.extendedDescription) fields.push(text.extendedDescription);
   return fields.join('\n');
 }
-/**
- * Match every filter token (`tokenMatcher`) against the name and the record's search projection:
- * tier 0 when the name or one alternate term holds every token, 1 when the description does, 2 when
- * they are spread across the searched fields, and undefined when a token is absent. Closed
- * compound spellings retain their source fields, and only affect rank when needed for a match.
- */
+
+/** Resolve original matches before retries so neither a late literal nor a spelling can change tier. */
 function matchTier(
   entry: { id: string; name: string },
   snapshot: CatalogSnapshot,
@@ -600,33 +544,44 @@ function matchTier(
   if (!filterTokens.length) return 0;
   const text = projection(entry, snapshot[catalog].searchText);
   const aliases = snapshot.searchAliases[catalog].get(entry.id);
-  const matchesAll = (value: string) => filterTokens.every(tokenMatcher(value));
-  /**
-   * A literal in CAPEC extended text must not demote an existing title or description
-   * alias. CWE has always counted extended text when deciding if aliases are needed.
-   */
-  const literal = tokenMatcher(searchedText(entry, text, catalog === 'cwe'));
-  const extended =
-    catalog === 'capec' && text.extendedDescription
-      ? tokenMatcher(text.extendedDescription)
-      : undefined;
-  let literalMatch = true;
+  const primary = primaryText(entry.name, text, catalog);
+  const supporting = supportingText(text, catalog);
+  const literal = tokenMatcher(primary);
+  const extra = supporting ? tokenMatcher(supporting) : undefined;
+  let usesAlias = false;
+  let usesSupporting = false;
+  let retry = false;
   for (const token of filterTokens) {
     if (literal(token)) continue;
-    if (!aliases?.any(token) && !extended?.(token)) return undefined;
-    literalMatch = false;
+    if (aliases?.primary(token)) usesAlias = true;
+    else if (extra?.(token) || aliases?.supporting(token)) usesSupporting = true;
+    else {
+      retry = true;
+      break;
+    }
   }
-  if (!literalMatch && aliases) {
-    const matchesAllWithAliases = (value: string, alias: (token: string) => boolean) => {
-      const has = tokenMatcher(value);
-      return filterTokens.every((term) => has(term) || alias(term));
-    };
-    if (aliases.titles.some(({ text, hasAlias }) => matchesAllWithAliases(text, hasAlias)))
-      return 0;
-    return matchesAllWithAliases(text.description, aliases.description) ? 1 : 2;
+  const lastTier = catalog === 'capec' ? 3 : 2;
+  if (retry) {
+    const has = spellingMatcher(primary, aliases?.primary);
+    const late = supporting ? spellingMatcher(supporting, aliases?.supporting) : undefined;
+    usesSupporting = false;
+    for (const token of filterTokens) {
+      if (has(token)) continue;
+      if (!late?.(token)) return undefined;
+      usesSupporting = true;
+    }
   }
-  if ([entry.name, ...(text.alternateTerms ?? [])].some(matchesAll)) return 0;
-  return matchesAll(text.description) ? 1 : 2;
+  if (usesSupporting) return lastTier;
+  const matchesAll = (value: string, alias?: (token: string) => boolean) => {
+    if (retry) return filterTokens.every(spellingMatcher(value, alias));
+    const has = tokenMatcher(value);
+    return filterTokens.every((term) => has(term) || (usesAlias && alias?.(term)));
+  };
+  const titleMatch = aliases
+    ? aliases.titles.some(({ text, hasAlias }) => matchesAll(text, hasAlias))
+    : searchTitles(entry.name, text).some((value) => matchesAll(value));
+  if (titleMatch) return 0;
+  return matchesAll(text.description, aliases?.description) ? 1 : 2;
 }
 /** Deprecated and Obsolete patterns, which CAPEC search excludes unless asked to include them. */
 function inactive(entry: AttackPattern): boolean {
@@ -670,7 +625,7 @@ export function evidenceMatchers(
 } {
   const taxonomy = canonical(snapshot, 'cweTaxonomyNames', 'taxonomyName', filters.taxonomyName);
   const entryId = filters.taxonomyEntryId?.trim()
-    ? collapse(filters.taxonomyEntryId).toLowerCase()
+    ? exactKey(collapse(filters.taxonomyEntryId))
     : undefined;
   const cve = filters.observedCveId?.trim().toUpperCase() || undefined;
   return {
@@ -678,7 +633,7 @@ export function evidenceMatchers(
       ? {
           mapping: (mapping: TaxonomyMapping) =>
             (!taxonomy || mapping.taxonomy === taxonomy) &&
-            (!entryId || mapping.id?.toLowerCase() === entryId),
+            (!entryId || (mapping.id !== undefined && exactKey(mapping.id) === entryId)),
         }
       : {}),
     ...(cve ? { example: (example: ObservedExample) => example.reference === cve } : {}),
@@ -690,11 +645,11 @@ export function evidenceMatchers(
  */
 export function recordedEntryId(snapshot: CatalogSnapshot, value: string): string {
   const id = collapse(value);
-  const folded = id.toLowerCase();
+  const folded = exactKey(id);
   for (const entry of snapshot.cwe.weaknesses.values())
     if (entry.type === 'weakness')
       for (const mapping of entry.taxonomyMappings ?? [])
-        if (mapping.id?.toLowerCase() === folded) return mapping.id;
+        if (mapping.id !== undefined && exactKey(mapping.id) === folded) return mapping.id;
   return id;
 }
 
@@ -795,8 +750,12 @@ export function someTokenMatches(
   const texts = snapshot[catalog].searchText;
   const indexed = snapshot.searchAliases[catalog];
   return records.some((entry) => {
-    const literal = tokenMatcher(searchedText(entry, projection(entry, texts)));
+    const text = projection(entry, texts);
     const alias = indexed.get(entry.id);
-    return terms.some((token) => literal(token) || alias?.any(token));
+    const supporting = supportingText(text, catalog);
+    return (
+      terms.some(spellingMatcher(primaryText(entry.name, text, catalog), alias?.primary)) ||
+      (supporting !== undefined && terms.some(spellingMatcher(supporting, alias?.supporting)))
+    );
   });
 }

@@ -3,7 +3,7 @@
  * @module tests/tools/link-format.test
  */
 import { readFileSync } from 'node:fs';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { formatCatalog } from '@/mcp-server/tools/shared.js';
 import { parseCweCatalog } from '@/services/catalog/xml-normalization.js';
@@ -68,7 +68,7 @@ describe('URL-valued fields', () => {
     );
   });
 
-  it('round-trips generated URLs dense in Markdown punctuation', () => {
+  it('round-trips generated URLs dense in Markdown punctuation', async () => {
     const url = fc
       .tuple(
         fc.constantFrom('http://', 'https://'),
@@ -78,7 +78,7 @@ describe('URL-valued fields', () => {
         }),
       )
       .map(([scheme, parts]) => `${scheme}e.test/${parts.join('')}`);
-    fc.assert(fc.property(url, expectExactLink), { seed: 20261021, numRuns: 2000 });
+    await fc.assert(fc.property(url, expectExactLink), { seed: 20261021, numRuns: 2000 });
   });
 });
 

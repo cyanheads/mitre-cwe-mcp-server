@@ -276,7 +276,7 @@ describe('acquisition pipelines', () => {
         acquireCweVersion(request, context(), signal()),
       ).rejects.toMatchObject({
         code,
-        data: { reason: 'upstream_http', status, retryable, retryAfter: '1' },
+        data: { reason: 'upstream_http', status, retryable, retryAfter: 1 },
       });
       await vi.runAllTimersAsync();
       await assertion;

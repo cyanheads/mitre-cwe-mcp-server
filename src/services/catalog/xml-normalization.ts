@@ -1051,8 +1051,8 @@ function projection(node: OrderedNode, name: string): string | undefined {
   return target ? projectText(renderProse(contents(target))) : undefined;
 }
 /**
- * Search projections of a record's alternate terms, required description, and optional extended
- * description. A term is stored as plain source text, so the stored term is its own projection.
+ * A term is already plain text. Project each prose element separately so a compound or phrase
+ * cannot span two unrelated background details.
  */
 function searchText(
   node: OrderedNode,
@@ -1060,12 +1060,21 @@ function searchText(
   description: string,
 ): SearchText {
   const extendedDescription = projection(node, 'Extended_Description');
+  const supportingText = [
+    ...nested(node, 'Background_Details', 'Background_Detail').map((detail) =>
+      projectText(renderProse(contents(detail))),
+    ),
+    projection(node, 'Technical_Nuance'),
+  ]
+    .filter(Boolean)
+    .join('\n');
   return {
     ...(terms ? { alternateTerms: terms.map(({ term }) => term) } : {}),
     description:
       projection(node, description) ??
       malformed(`The MITRE catalog is missing required ${description} content.`),
     ...(extendedDescription === undefined ? {} : { extendedDescription }),
+    ...(supportingText ? { supportingText } : {}),
   };
 }
 /** A URL element's source text with whitespace collapsed, like every other plain field. */
@@ -1314,6 +1323,7 @@ function normalizeWeakness(
   const suggestions = mappingNotes ? nested(mappingNotes, 'Suggestions', 'Suggestion') : [];
   const platforms = child(node, 'Applicable_Platforms');
   const technicalNuance = child(node, 'Technical_Nuance');
+  const diagramUrl = type === 'weakness' ? imageSource(attribute(node, 'Diagram')) : undefined;
   return {
     id: entryId,
     type,
@@ -1321,6 +1331,7 @@ function normalizeWeakness(
     status: requiredAttribute(node, 'Status'),
     sourceUrl: `https://cwe.mitre.org/data/definitions/${entryId.slice(4)}.html`,
     description: requiredText(node, type === 'weakness' ? 'Description' : 'Summary', 'description'),
+    ...(diagramUrl ? { diagramUrl } : {}),
     ...(technicalNuance ? { technicalNuance: convert(technicalNuance, 'description') } : {}),
     ...dimensions(node),
     ...optionalAttributes(node, { abstraction: 'Abstraction', structure: 'Structure' }),
@@ -1429,7 +1440,10 @@ function normalizeWeakness(
 }
 
 /** A filter-defined (Implicit) view carries its XPath `Filter` directly under `View`, not `Members`. */
-function normalizeView(node: OrderedNode): CatalogView {
+function normalizeView(
+  node: OrderedNode,
+  external: ReadonlyMap<string, CatalogReference>,
+): CatalogView {
   const entryId = id(node, 'CWE');
   return {
     id: entryId,
@@ -1443,6 +1457,7 @@ function normalizeView(node: OrderedNode): CatalogView {
     ),
     members: members(node, 'Members'),
     ...optionalFilter(node),
+    ...references(node, external),
     ...notes(node),
   };
 }
@@ -1634,7 +1649,7 @@ export function parseCweCatalog(xml: string): CweCatalog {
       );
     }
   for (const node of viewNodes) {
-    const view = normalizeView(node);
+    const view = normalizeView(node, external);
     if (weaknesses.has(view.id))
       malformed('The CWE catalog reuses an identifier across record families.');
     insert(views, view);

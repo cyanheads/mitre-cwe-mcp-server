@@ -2,11 +2,12 @@
  * @fileoverview Position-aware CommonMark escaping: rule table, document marks, round trips, timing.
  * @module tests/services/catalog/markdown-escape.test
  */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { escapeMarkdown, Mark } from '@/services/catalog/markdown-escape.js';
 import { parseMarkdown, referenceDefinitions, visibleText } from '../../helpers/commonmark.js';
-import { expectLinearTime } from '../../helpers/cpu-timing.js';
+import { cpuTiming, expectLinearTime } from '../../helpers/cpu-timing.js';
+import { propertyRuns } from '../../helpers/property-runs.js';
 
 /** Build a marked document from [value, mark] parts; mark 0 is generated syntax. */
 function marked(parts: readonly (readonly [string, number])[]): [string, Uint8Array] {
@@ -207,8 +208,8 @@ describe('escapeMarkdown round trip', () => {
     ['a document', asDocument],
   ] as const;
 
-  it.each(modes)('parses single-line %s back exactly as text', (_mode, store) => {
-    fc.assert(
+  it.each(modes)('parses single-line %s back exactly as text', async (_mode, store) => {
+    await fc.assert(
       fc.property(singleLine, (value) => {
         const parsed = parseMarkdown(store(value));
         expect(parsed.text).toBe(value);
@@ -218,58 +219,67 @@ describe('escapeMarkdown round trip', () => {
     );
   });
 
-  it.each(modes)('parses multi-line %s back as paragraphs of the source text', (_mode, store) => {
-    fc.assert(
-      fc.property(lines, (value) => {
-        const stored = store(value);
-        expect(visibleText(stored)).toBe(value.replace(/\s+/g, ' ').trim());
-        expect(
-          parseMarkdown(stored).nodes.every((node) =>
-            [...INLINE, 'softbreak', 'linebreak'].includes(node),
-          ),
-        ).toBe(true);
-      }),
-      { seed: 20261020, numRuns: 1500 },
-    );
-  });
+  it.each(modes)(
+    'parses multi-line %s back as paragraphs of the source text',
+    async (_mode, store) => {
+      await fc.assert(
+        fc.property(lines, (value) => {
+          const stored = store(value);
+          expect(visibleText(stored)).toBe(value.replace(/\s+/g, ' ').trim());
+          expect(
+            parseMarkdown(stored).nodes.every((node) =>
+              [...INLINE, 'softbreak', 'linebreak'].includes(node),
+            ),
+          ).toBe(true);
+        }),
+        { seed: 20261020, numRuns: 1500 },
+      );
+    },
+  );
 });
 
 describe('escapeMarkdown link reference definitions', () => {
   const unit = fc.constantFrom(...'[]()[]:\\ ab<>`!"', '\n', '\r\n', ']:', '](', '[a]');
   const value = fc.string({ unit, maxLength: 20 });
 
-  it('never leaves a definition in a complete document, as stored or quoted', () => {
-    fc.assert(
-      fc.property(value, (candidate) => {
-        const stored = asDocument(candidate);
-        expect(referenceDefinitions(stored)).toEqual([]);
-        const quoted = stored
-          .split('\n')
-          .map((part) => `> ${part}`)
-          .join('\n');
-        expect(referenceDefinitions(quoted)).toEqual([]);
-        expect(visibleText(stored)).toBe(candidate.replace(/\s+/g, ' ').trim());
-      }),
-      { seed: 20261021, numRuns: 4000 },
-    );
-  });
+  it.each(propertyRuns(20261021, 4000))(
+    'never leaves a definition in a complete document, as stored or quoted (offset $path)',
+    async (batch) => {
+      await fc.assert(
+        fc.property(value, (candidate) => {
+          const stored = asDocument(candidate);
+          expect(referenceDefinitions(stored)).toEqual([]);
+          const quoted = stored
+            .split('\n')
+            .map((part) => `> ${part}`)
+            .join('\n');
+          expect(referenceDefinitions(quoted)).toEqual([]);
+          expect(visibleText(stored)).toBe(candidate.replace(/\s+/g, ' ').trim());
+        }),
+        batch,
+      );
+    },
+  );
 
-  it('never leaves a definition in plain text, whatever follows it', () => {
-    fc.assert(
-      fc.property(
-        value,
-        fc.constantFrom('', ': x', ']: x', ' ]: x', '\n]: x'),
-        (candidate, after) => {
-          const stored = escapeMarkdown(candidate);
-          expect(referenceDefinitions(`${stored}${after}`)).toEqual([]);
-          expect(visibleText(`${stored}${after}`)).toBe(
-            `${candidate}${after}`.replace(/\s+/g, ' ').trim(),
-          );
-        },
-      ),
-      { seed: 20261021, numRuns: 4000 },
-    );
-  });
+  it.each(propertyRuns(20261021, 4000))(
+    'never leaves a definition in plain text, whatever follows it (offset $path)',
+    async (batch) => {
+      await fc.assert(
+        fc.property(
+          value,
+          fc.constantFrom('', ': x', ']: x', ' ]: x', '\n]: x'),
+          (candidate, after) => {
+            const stored = escapeMarkdown(candidate);
+            expect(referenceDefinitions(`${stored}${after}`)).toEqual([]);
+            expect(visibleText(`${stored}${after}`)).toBe(
+              `${candidate}${after}`.replace(/\s+/g, ' ').trim(),
+            );
+          },
+        ),
+        batch,
+      );
+    },
+  );
 });
 
 describe('escapeMarkdown timing', () => {
@@ -290,7 +300,7 @@ describe('escapeMarkdown timing', () => {
     ['labels closing at every line', (length) => '[a]:\n'.repeat(length / 5)],
     ['image openers', (length) => '!['.repeat(length / 2)],
   ];
-  it('stays linear on adversarial plain text and documents', { timeout: 60_000 }, () => {
+  it('stays linear on adversarial plain text and documents', cpuTiming, () => {
     for (const [label, build] of shapes) {
       expectLinearTime(`${label} as plain text`, build, (value) => escapeMarkdown(value));
       expectLinearTime(`${label} as a document`, build, asDocument);

@@ -104,7 +104,9 @@ export const cweGetHierarchy = tool('cwe_get_hierarchy', {
     retrievedAt: text('Live retrieval time in ISO format.'),
     hierarchyFingerprint: text('Full traversal and catalog version fingerprint.'),
     provenance: provenanceSchema,
-    guidance: text('Recovery guidance for an unknown root.').optional(),
+    guidance: text(
+      'Unknown-root recovery or recorded direct relatives and view guidance for an empty live traversal.',
+    ).optional(),
   }),
   enrichment: {
     appliedFilters: z
@@ -177,6 +179,9 @@ export const cweGetHierarchy = tool('cwe_get_hierarchy', {
     if (problems.length) throw ctx.fail('invalid_hierarchy_options', problems.join(' '));
     const query = { id, direction: input.direction, viewId, primaryOnly: input.primaryOnly };
     const result = await getHierarchyService().getHierarchy(query, snapshot, ctx);
+    const guidance = result.found
+      ? result.guidance
+      : 'Call cwe_search_weaknesses to find an existing CWE ID, then repeat cwe_get_hierarchy.';
     const endpoints = (edges: typeof result.edges) =>
       new Set(
         edges.flatMap((edge) => [
@@ -210,12 +215,7 @@ export const cweGetHierarchy = tool('cwe_get_hierarchy', {
           retrievedAt: result.retrievedAt,
           hierarchyFingerprint: result.hierarchyFingerprint,
           provenance: snapshot.provenance,
-          ...(!result.found
-            ? {
-                guidance:
-                  'Call cwe_search_weaknesses to find an existing CWE ID, then repeat cwe_get_hierarchy.',
-              }
-            : {}),
+          ...(guidance && { guidance }),
         };
       },
     });

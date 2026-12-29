@@ -3,7 +3,7 @@
  * @module tests/services/catalog/xml-normalization.test
  */
 import { readFileSync } from 'node:fs';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   exampleCodeText,
@@ -13,7 +13,8 @@ import {
   parseCweCatalog,
 } from '@/services/catalog/xml-normalization.js';
 import { parseMarkdown, referenceDefinitions, renderHtml } from '../../helpers/commonmark.js';
-import { expectLinearTime } from '../../helpers/cpu-timing.js';
+import { cpuTiming, expectLinearTime } from '../../helpers/cpu-timing.js';
+import { propertyRuns } from '../../helpers/property-runs.js';
 
 const cweXml = readFileSync(
   new URL('../../fixtures/catalog/cwe-normalization.xml', import.meta.url),
@@ -230,7 +231,7 @@ describe('parseCweCatalog', () => {
       expect(code(margin('<xhtml:br/>x<xhtml:br/><xhtml:br/>y'))).toBe('    x\n\n    y');
     });
 
-    it('lays out in linear time', { timeout: 60_000 }, () => {
+    it('lays out in linear time', cpuTiming, () => {
       const style = { '@_style': 'margin-left:1em;' };
       const shapes: [string, (length: number) => OrderedNode[]][] = [
         [
@@ -512,9 +513,10 @@ describe('parseCweCatalog', () => {
     expect(entry?.affectedResources).toEqual(['File or Directory', 'CPU']);
     for (const key of ['ordinalities', 'backgroundDetails', 'functionalAreas', 'affectedResources'])
       expect(catalog.weaknesses.get('CWE-20')).not.toHaveProperty(key);
-    // Background details are returned, never searched.
+    // Search uses the original text and keeps the two details separate.
     expect(catalog.searchText.get('CWE-79')).toEqual({
       description: 'First & A &lt; sentence. Second bold and emphasis. one two Read source.',
+      supportingText: 'Cookies hold *state*. one two\n1. Not a list_item.',
     });
   });
 
@@ -980,7 +982,7 @@ describe('orderedContentToMarkdown', () => {
     );
   });
 
-  it('prefixes quoted lines in linear time', { timeout: 60_000 }, () => {
+  it('prefixes quoted lines in linear time', cpuTiming, () => {
     for (const opener of ['[', '[[', '[a](', '> > ']) {
       for (const breaks of [false, true]) {
         const count = (length: number) => Math.ceil(length / (opener.length + (breaks ? 5 : 0)));
@@ -1126,52 +1128,55 @@ describe('orderedContentToMarkdown', () => {
     );
   });
 
-  it('never leaves a definition or a non-HTTP(S) link in converted prose', () => {
-    const word = fc.constantFrom(
-      '[',
-      ']',
-      '(',
-      ')',
-      ':',
-      '\\',
-      ' ',
-      'a',
-      '!',
-      '`',
-      '<',
-      '[a]',
-      ']:',
-      '](',
-      'javascript:x',
-    );
-    const text = fc.string({ unit: word, minLength: 1, maxLength: 8 }).map(textNode);
-    const { node } = fc.letrec<{ node: OrderedNode }>((tie) => {
-      const content = (maxLength: number) => fc.array(tie('node'), { maxLength });
-      return {
-        node: fc.oneof(
-          { depthSize: 'small', withCrossShrink: true },
-          text,
-          fc.constant<OrderedNode>({ br: [] }),
-          content(4).map((nodes) => ({ p: nodes })),
-          content(3).map((nodes) => ({ code: nodes })),
-          content(3).map((nodes) => ({ b: nodes })),
-          content(3).map((nodes) => ({ ul: nodes.map((item) => ({ li: [item] })) })),
-          fc
-            .tuple(fc.constantFrom('https://example.test/', 'javascript:alert(1)'), content(3))
-            .map(([href, nodes]) => ({ ':@': { '@_href': href }, a: nodes })),
-        ),
-      };
-    });
-    fc.assert(
-      fc.property(fc.array(node, { maxLength: 5 }), (nodes) => {
-        const markdown = orderedContentToMarkdown(nodes);
-        expect(referenceDefinitions(markdown)).toEqual([]);
-        for (const [, destination] of renderHtml(markdown).matchAll(/(?:href|src)="([^"]*)"/g))
-          expect(destination).toMatch(/^https:\/\//);
-      }),
-      { seed: 20261021, numRuns: 2000 },
-    );
-  });
+  it.each(propertyRuns(20261021, 2000))(
+    'never leaves a definition or a non-HTTP(S) link in converted prose (offset $path)',
+    async (batch) => {
+      const word = fc.constantFrom(
+        '[',
+        ']',
+        '(',
+        ')',
+        ':',
+        '\\',
+        ' ',
+        'a',
+        '!',
+        '`',
+        '<',
+        '[a]',
+        ']:',
+        '](',
+        'javascript:x',
+      );
+      const text = fc.string({ unit: word, minLength: 1, maxLength: 8 }).map(textNode);
+      const { node } = fc.letrec<{ node: OrderedNode }>((tie) => {
+        const content = (maxLength: number) => fc.array(tie('node'), { maxLength });
+        return {
+          node: fc.oneof(
+            { depthSize: 'small', withCrossShrink: true },
+            text,
+            fc.constant<OrderedNode>({ br: [] }),
+            content(4).map((nodes) => ({ p: nodes })),
+            content(3).map((nodes) => ({ code: nodes })),
+            content(3).map((nodes) => ({ b: nodes })),
+            content(3).map((nodes) => ({ ul: nodes.map((item) => ({ li: [item] })) })),
+            fc
+              .tuple(fc.constantFrom('https://example.test/', 'javascript:alert(1)'), content(3))
+              .map(([href, nodes]) => ({ ':@': { '@_href': href }, a: nodes })),
+          ),
+        };
+      });
+      await fc.assert(
+        fc.property(fc.array(node, { maxLength: 5 }), (nodes) => {
+          const markdown = orderedContentToMarkdown(nodes);
+          expect(referenceDefinitions(markdown)).toEqual([]);
+          for (const [, destination] of renderHtml(markdown).matchAll(/(?:href|src)="([^"]*)"/g))
+            expect(destination).toMatch(/^https:\/\//);
+        }),
+        batch,
+      );
+    },
+  );
 
   it('keeps inline code on one line, as a code span shows it', () => {
     // CommonMark already shows a line ending inside a code span as a space.
@@ -1694,122 +1699,129 @@ describe('orderedContentToMarkdown', () => {
       ]);
     });
 
-    it('never shows generated syntax as text or changes the visible text', () => {
-      const word = fc.constantFrom(
-        'a',
-        '7',
-        ' ',
-        '.',
-        '*',
-        '_',
-        '\\',
-        '漢',
-        '(',
-        ')',
-        '[',
-        ']',
-        '!',
-        '`',
-      );
-      const text = fc.string({ unit: word, minLength: 1, maxLength: 3 }).map(textNode);
-      const codeText = fc.constantFrom('c', '', ' ', '`', 'a b', '``x', ' c ');
-      // `inline` trees hold no block; `node` trees add paragraphs, preformatted text, tables, lists.
-      const { node } = fc.letrec<{ inline: OrderedNode; node: OrderedNode }>((tie) => {
-        const nodes = (kind: 'inline' | 'node', maxLength: number) =>
-          fc.array(tie(kind), { maxLength });
-        const shapes = (kind: 'inline' | 'node') => [
-          text,
-          fc.constant<OrderedNode>({ br: [] }),
-          fc.constantFrom('x', '', ']').map((alt) => image('https://e.test/x.png', alt)),
-          codeText.map(code),
-          nodes(kind, 3).map((content) => el('sup', ...content)),
-          nodes(kind, 4).map((content) => el('b', ...content)),
-          nodes(kind, 4).map((content) => el('i', ...content)),
-          nodes(kind, 3).map((content) => el('strong', ...content)),
-          fc
-            .tuple(fc.constantFrom('https://e.test/', 'mailto:x'), nodes(kind, 3))
-            .map(([href, content]) => link(href, ...content)),
-        ];
-        const cells = fc.tuple(nodes('node', 2), nodes('node', 2));
-        return {
-          inline: fc.oneof({ depthSize: 'small', withCrossShrink: true }, ...shapes('inline')),
-          node: fc.oneof(
-            { depthSize: 'small', withCrossShrink: true },
-            ...shapes('node'),
-            nodes('node', 3).map((content) => el('p', ...content)),
-            codeText.map((value) => el('pre', textNode(value))),
-            fc.array(cells, { minLength: 1, maxLength: 2 }).map((rows) => table(...rows)),
-            fc.array(nodes('node', 2), { minLength: 1, maxLength: 2 }).map((items) => ul(...items)),
-          ),
-        };
-      });
-      const key = (item: OrderedNode) =>
-        Object.keys(item).find((name) => name !== ':@' && !name.startsWith('#'));
-      // An inert link's address follows its content's last visible character, so the whitespace
-      // around it depends on what ends the content; both sides fold it to single spaces.
-      const fold = (value: string) =>
-        value
-          .replace(/\s*\(mailto:x\)\s*/g, ' (mailto:x) ')
-          .replace(/\s+/g, ' ')
-          .trim();
-      const codeOf = (content: readonly OrderedNode[]) =>
-        content.map((item) => item['#text']).join('');
-      /** What a reader of the source sees, before whitespace folding. */
-      const source = (nodes: readonly OrderedNode[], cell = false): string =>
-        nodes
-          .map((item) => {
-            const name = key(item);
-            if (!name) return typeof item['#text'] === 'string' ? item['#text'] : '';
-            const content = item[name] as OrderedNode[];
-            const attributes = item[':@'] as Record<string, string> | undefined;
-            switch (name) {
-              case 'br':
-                return '\n';
-              case 'img':
-                return attributes?.['@_alt'] ?? '';
-              case 'code':
-                return codeOf(content);
-              case 'pre':
-                return `\n${codeOf(content)}\n`;
-              case 'p':
-                return `\n${source(content, cell)}\n`;
-              case 'sup':
-                return `^${source(content, cell)}`;
-              case 'ul':
-                return content
-                  .map((entry) => `\n${source(entry.li as OrderedNode[], cell)}\n`)
-                  .join('');
-              case 'table': {
-                const rows = content.map((row) =>
-                  (row.tr as OrderedNode[]).map((entry) => source(entry.td as OrderedNode[], true)),
-                );
-                // A table in a cell keeps only its cells' text.
-                if (cell)
-                  return rows
-                    .flat()
-                    .map((entry) => ` ${entry} `)
+    it.each(propertyRuns(20261022, 4000))(
+      'never shows generated syntax as text or changes the visible text (offset $path)',
+      async (batch) => {
+        const word = fc.constantFrom(
+          'a',
+          '7',
+          ' ',
+          '.',
+          '*',
+          '_',
+          '\\',
+          '漢',
+          '(',
+          ')',
+          '[',
+          ']',
+          '!',
+          '`',
+        );
+        const text = fc.string({ unit: word, minLength: 1, maxLength: 3 }).map(textNode);
+        const codeText = fc.constantFrom('c', '', ' ', '`', 'a b', '``x', ' c ');
+        // `inline` trees hold no block; `node` trees add paragraphs, preformatted text, tables, lists.
+        const { node } = fc.letrec<{ inline: OrderedNode; node: OrderedNode }>((tie) => {
+          const nodes = (kind: 'inline' | 'node', maxLength: number) =>
+            fc.array(tie(kind), { maxLength });
+          const shapes = (kind: 'inline' | 'node') => [
+            text,
+            fc.constant<OrderedNode>({ br: [] }),
+            fc.constantFrom('x', '', ']').map((alt) => image('https://e.test/x.png', alt)),
+            codeText.map(code),
+            nodes(kind, 3).map((content) => el('sup', ...content)),
+            nodes(kind, 4).map((content) => el('b', ...content)),
+            nodes(kind, 4).map((content) => el('i', ...content)),
+            nodes(kind, 3).map((content) => el('strong', ...content)),
+            fc
+              .tuple(fc.constantFrom('https://e.test/', 'mailto:x'), nodes(kind, 3))
+              .map(([href, content]) => link(href, ...content)),
+          ];
+          const cells = fc.tuple(nodes('node', 2), nodes('node', 2));
+          return {
+            inline: fc.oneof({ depthSize: 'small', withCrossShrink: true }, ...shapes('inline')),
+            node: fc.oneof(
+              { depthSize: 'small', withCrossShrink: true },
+              ...shapes('node'),
+              nodes('node', 3).map((content) => el('p', ...content)),
+              codeText.map((value) => el('pre', textNode(value))),
+              fc.array(cells, { minLength: 1, maxLength: 2 }).map((rows) => table(...rows)),
+              fc
+                .array(nodes('node', 2), { minLength: 1, maxLength: 2 })
+                .map((items) => ul(...items)),
+            ),
+          };
+        });
+        const key = (item: OrderedNode) =>
+          Object.keys(item).find((name) => name !== ':@' && !name.startsWith('#'));
+        // An inert link's address follows its content's last visible character, so the whitespace
+        // around it depends on what ends the content; both sides fold it to single spaces.
+        const fold = (value: string) =>
+          value
+            .replace(/\s*\(mailto:x\)\s*/g, ' (mailto:x) ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const codeOf = (content: readonly OrderedNode[]) =>
+          content.map((item) => item['#text']).join('');
+        /** What a reader of the source sees, before whitespace folding. */
+        const source = (nodes: readonly OrderedNode[], cell = false): string =>
+          nodes
+            .map((item) => {
+              const name = key(item);
+              if (!name) return typeof item['#text'] === 'string' ? item['#text'] : '';
+              const content = item[name] as OrderedNode[];
+              const attributes = item[':@'] as Record<string, string> | undefined;
+              switch (name) {
+                case 'br':
+                  return '\n';
+                case 'img':
+                  return attributes?.['@_alt'] ?? '';
+                case 'code':
+                  return codeOf(content);
+                case 'pre':
+                  return `\n${codeOf(content)}\n`;
+                case 'p':
+                  return `\n${source(content, cell)}\n`;
+                case 'sup':
+                  return `^${source(content, cell)}`;
+                case 'ul':
+                  return content
+                    .map((entry) => `\n${source(entry.li as OrderedNode[], cell)}\n`)
                     .join('');
-                const lines = rows.map((cells) => `| ${cells.map(fold).join(' | ')} |`);
-                return `\n${[lines[0], '| --- | --- |', ...lines.slice(1)].join('\n')}\n`;
+                case 'table': {
+                  const rows = content.map((row) =>
+                    (row.tr as OrderedNode[]).map((entry) =>
+                      source(entry.td as OrderedNode[], true),
+                    ),
+                  );
+                  // A table in a cell keeps only its cells' text.
+                  if (cell)
+                    return rows
+                      .flat()
+                      .map((entry) => ` ${entry} `)
+                      .join('');
+                  const lines = rows.map((cells) => `| ${cells.map(fold).join(' | ')} |`);
+                  return `\n${[lines[0], '| --- | --- |', ...lines.slice(1)].join('\n')}\n`;
+                }
+                case 'a':
+                  return attributes?.['@_href'] === 'mailto:x'
+                    ? `${source(content, cell)} (mailto:x)`
+                    : source(content, cell);
+                default:
+                  return source(content, cell);
               }
-              case 'a':
-                return attributes?.['@_href'] === 'mailto:x'
-                  ? `${source(content, cell)} (mailto:x)`
-                  : source(content, cell);
-              default:
-                return source(content, cell);
-            }
-          })
-          .join('');
-      fc.assert(
-        fc.property(fc.array(node, { maxLength: 6 }), (nodes) => {
-          const markdown = orderedContentToMarkdown(nodes);
-          expect(fold(parseMarkdown(markdown).text)).toBe(fold(source(nodes)));
-          expect(referenceDefinitions(markdown)).toEqual([]);
-        }),
-        { seed: 20261022, numRuns: 4000 },
-      );
-    });
+            })
+            .join('');
+        await fc.assert(
+          fc.property(fc.array(node, { maxLength: 6 }), (nodes) => {
+            const markdown = orderedContentToMarkdown(nodes);
+            expect(fold(parseMarkdown(markdown).text)).toBe(fold(source(nodes)));
+            expect(referenceDefinitions(markdown)).toEqual([]);
+          }),
+          batch,
+        );
+      },
+    );
   });
 
   it('continues an ordered item at its marker width so later blocks stay inside it', () => {
@@ -1831,7 +1843,7 @@ describe('orderedContentToMarkdown', () => {
     ).toBe('<ol>\n<li>\n<p>a</p>\n<p>b</p>\n</li>\n</ol>\n');
   });
 
-  it('converts in linear time', { timeout: 60_000 }, () => {
+  it('converts in linear time', cpuTiming, () => {
     const shapes: [string, (length: number) => OrderedNode[]][] = [
       [
         'many runs',
@@ -1905,9 +1917,7 @@ describe('orderedContentToMarkdown', () => {
     );
   });
 
-  it('converts links, code, and blocks beside their neighbours in linear time', {
-    timeout: 60_000,
-  }, () => {
+  it('converts links, code, and blocks beside their neighbours in linear time', cpuTiming, () => {
     const code = (value: string) => el('code', textNode(value));
     const anchor = (...content: OrderedNode[]) => link('https://e.test/', ...content);
     const nest = (depth: number, inside: OrderedNode): OrderedNode =>

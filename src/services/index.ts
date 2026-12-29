@@ -16,7 +16,6 @@ export {
   searchAttackPatterns,
   searchWeaknesses,
   someTokenMatches,
-  tokenMatcher,
   type VocabularyKey,
   type WeaknessFilters,
 } from './catalog/catalog-index.js';
@@ -32,6 +31,7 @@ export {
   initHierarchyService,
 } from './catalog/hierarchy-service.js';
 export { escapeMarkdown, Mark, PROSE_FIELDS } from './catalog/markdown-escape.js';
+export { tokenMatcher } from './catalog/search-matcher.js';
 export * from './catalog/types.js';
 export { compileViewFilter } from './catalog/view-filter.js';
 export { collapse } from './catalog/xml-normalization.js';

@@ -37,7 +37,7 @@ async function load(version = '4.hierarchy') {
     (_, index) =>
       `<Weakness ID="${index + 1}" Name="Known ${index + 1}" Status="Stable" Abstraction="Base"><Description>Record.</Description>${index === 1 ? '<Mapping_Notes><Usage>Allowed-with-Review</Usage></Mapping_Notes>' : ''}</Weakness>`,
   ).join('');
-  const cwe = `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" Version="${version}" Date="2026-04-30"><Weaknesses>${rows}</Weaknesses><Categories><Category ID="900" Name="Group" Status="Stable"><Summary>Group.</Summary><Mapping_Notes><Usage>Prohibited</Usage></Mapping_Notes></Category></Categories><Views><View ID="1000" Name="Navigation" Type="Graph" Status="Stable"><Members/></View><View ID="1001" Name="Alternate" Type="Graph" Status="Stable"><Members/></View></Views></Weakness_Catalog>`;
+  const cwe = `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" Version="${version}" Date="2026-04-30"><Weaknesses>${rows}<Weakness ID="377" Name="Retired" Status="Deprecated" Abstraction="Base"><Description>Retired.</Description></Weakness></Weaknesses><Categories><Category ID="900" Name="Group" Status="Stable"><Summary>Group.</Summary><Relationships><Has_Member CWE_ID="110" View_ID="1001"/><Has_Member CWE_ID="377" View_ID="1001"/></Relationships><Mapping_Notes><Usage>Prohibited</Usage></Mapping_Notes></Category><Category ID="901" Name="Second group" Status="Stable"><Summary>Other.</Summary><Relationships><Has_Member CWE_ID="109" View_ID="1001"/><Has_Member CWE_ID="109" View_ID="1002"/></Relationships></Category></Categories><Views><View ID="1000" Name="Navigation" Type="Graph" Status="Stable"><Members/></View><View ID="1001" Name="Alternate" Type="Graph" Status="Stable"><Members><Has_Member CWE_ID="900" View_ID="1001"/></Members></View><View ID="1002" Name="Other" Type="Graph" Status="Stable"><Members/></View></Views></Weakness_Catalog>`;
   const capec =
     '<Attack_Pattern_Catalog xmlns="http://capec.mitre.org/capec-3" Version="3.hierarchy" Date="2023-01-24"><Attack_Patterns><Attack_Pattern ID="1" Name="Pattern" Status="Stable" Abstraction="Standard"><Description>Record.</Description></Attack_Pattern></Attack_Patterns></Attack_Pattern_Catalog>';
   const request: HttpRequest = async (url) => {
@@ -106,6 +106,101 @@ afterEach(async () => {
 });
 
 describe('cwe_get_hierarchy public contracts', () => {
+  it('leaves a leaf and a view without parents empty without a repeat', async () => {
+    body = [];
+    for (const args of [{ id: '110' }, { id: '1001', direction: 'parents' }]) {
+      const wire = await call(args);
+      expect(wire.structuredContent).toMatchObject({ found: true, edges: [] });
+      expect(wire.structuredContent).not.toHaveProperty('guidance');
+      expect(lines(wire)).not.toContain('**guidance**');
+    }
+  });
+
+  it.each([
+    ['900', 'children'],
+    ['1001', 'descendants'],
+    ['110', 'parents'],
+    ['900', 'ancestors'],
+  ])('points an empty traversal for %s to the recorded view for %s', async (id, direction) => {
+    body = direction === 'parents' ? [{ ...raw(900, 1001), Type: 'category' }] : [];
+    const wire = await call({ id, direction });
+    expect(wire.structuredContent).toMatchObject({
+      found: true,
+      edges: [],
+      pagination: { total: 0 },
+      guidance: expect.stringMatching(/CWE-1000.*CWE-1001.*cwe_get_hierarchy.*viewId CWE-1001/),
+    });
+    expect(lines(wire)).toContain(`> ${(wire.structuredContent as { guidance: string }).guidance}`);
+    expect(urls).toHaveLength(1);
+  });
+
+  it('names every alternative but recommends only views the live parents response contains', async () => {
+    body = [raw(901, 1001), raw(901, 1002)];
+    const both = await call({ id: '109', direction: 'parents' });
+    expect(both.structuredContent).toHaveProperty(
+      'guidance',
+      expect.stringMatching(/CWE-1001, CWE-1002.*viewId all/),
+    );
+    body = [raw(901, 1002)];
+    const one = await call({ id: '109', direction: 'parents' });
+    expect(one.structuredContent).toHaveProperty(
+      'guidance',
+      expect.stringContaining('viewId CWE-1002'),
+    );
+    expect(lines(one).join(' ')).not.toContain('CWE-1001');
+  });
+
+  it('reports recorded parents when the unscoped live response omitted them', async () => {
+    body = [];
+    for (const viewId of ['1000', '1001', 'all']) {
+      const wire = await call({ id: '110', direction: 'parents', viewId });
+      expect(wire.structuredContent).toMatchObject({
+        edges: [],
+        guidance: expect.stringMatching(/catalog.*parents.*CWE-900.*CWE-1001/),
+      });
+      expect(lines(wire).join(' ')).not.toMatch(/repeat cwe_get_hierarchy/i);
+    }
+    body = [{ ...raw(900, 1001), Type: 'category' }];
+    const hit = await call({ id: '110', direction: 'parents', viewId: '1001' });
+    expect(hit.structuredContent).not.toHaveProperty('guidance');
+    expect(hit.structuredContent).toHaveProperty('pagination.total', 1);
+  });
+
+  it('shows recorded parents for a deprecated root without a dead-end ancestor repeat', async () => {
+    body = [];
+    for (const viewId of ['1000', '1001', 'all']) {
+      for (const primaryOnly of [false, true]) {
+        const wire = await call({ id: '377', direction: 'ancestors', viewId, primaryOnly });
+        expect(wire.structuredContent).toMatchObject({
+          found: true,
+          edges: [],
+          guidance: expect.stringMatching(/catalog.*parents.*CWE-900.*CWE-1001/),
+        });
+        const { guidance } = cweGetHierarchy.output.parse(wire.structuredContent);
+        expect(lines(wire)).toContain(`> ${guidance}`);
+        expect(guidance).not.toMatch(/repeat/i);
+      }
+    }
+    body = [{ Data: raw(377, 1001), Parents: [{ Data: raw(900, 1001), Parents: null }] }];
+    const live = await call({ id: '377', direction: 'ancestors', viewId: '1001' });
+    expect(live.structuredContent).toHaveProperty('pagination.total', 1);
+    expect(live.structuredContent).not.toHaveProperty('guidance');
+  });
+
+  it('separates primary-only ancestors from the catalog’s direct parents', async () => {
+    body = [{ Data: raw(110, 1001), Parents: null }];
+    const result = await call({
+      id: '110',
+      direction: 'ancestors',
+      viewId: '1001',
+      primaryOnly: true,
+    });
+    expect(result.structuredContent).toMatchObject({
+      edges: [],
+      guidance: expect.stringMatching(/primaryOnly.*CWE-900.*CWE-1001.*primaryOnly false/),
+    });
+  });
+
   it('reports owned active and queued deadline expiry as retryable hierarchy_timeout on both surfaces', async () => {
     await disposeHierarchyService();
     const expirations: (() => void)[] = [];
@@ -327,9 +422,16 @@ describe('cwe_get_hierarchy public contracts', () => {
         expect(JSON.stringify(surface)).toContain('without cursor');
     }
     body = [raw(2), raw(3)];
-    expect((await call({ limit: 1, cursor })).structuredContent).toMatchObject({
-      error: { data: { reason: 'invalid_cursor' } },
+    const changed = await call({ limit: 1, cursor });
+    expect(changed.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'invalid_cursor',
+          recovery: { hint: expect.stringMatching(/same inputs.*topology.*without cursor/) },
+        },
+      },
     });
+    expect(lines(changed).join(' ')).toMatch(/same inputs.*topology.*without cursor/);
     body = Array.from({ length: 105 }, (_, index) => raw(index + 2));
     await disposeCatalogService();
     await load('4.next');

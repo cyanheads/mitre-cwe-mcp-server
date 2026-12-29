@@ -79,6 +79,65 @@ afterEach(async () => {
 });
 
 describe('complete count-limited responses', () => {
+  it('keeps malformed cursors distinct from a repeatable continuation', async () => {
+    await load('Short.', 6);
+    const bad = await runToolContract(cweSearchWeaknesses, { cursor: 'bad' });
+    expect(bad.structuredContent).toMatchObject({
+      error: {
+        message: 'The cursor is invalid; repeat this tool without cursor.',
+        data: {
+          reason: 'invalid_cursor',
+          retryable: false,
+          recovery: {
+            hint: 'Repeat cwe_search_weaknesses without cursor to start a new result set.',
+          },
+        },
+      },
+    });
+    const first = await runToolContract(cweSearchWeaknesses, { filter: ' Known ', limit: 2 });
+    const cursor = (first.structuredContent as Page).pagination.nextCursor;
+    const next = await runToolContract(cweSearchWeaknesses, { filter: 'known', limit: 2, cursor });
+    expect((next.structuredContent as Page).results?.map(({ id }) => id)).toEqual([
+      'CWE-3',
+      'CWE-4',
+    ]);
+  });
+
+  it('explains how to continue on every paged tool before a cursor is sent', () => {
+    for (const tool of [
+      cweGetHierarchy,
+      cweGetView,
+      cweListReference,
+      cweSearchAttackPatterns,
+      cweSearchWeaknesses,
+    ]) {
+      const description = z.toJSONSchema(tool.input, { io: 'input' }).properties?.cursor;
+      expect(description).toMatchObject({
+        description: expect.stringMatching(/same inputs.*limit.*nextCursor/),
+      });
+    }
+  });
+
+  it('offers the original call before a restart when a cursor loses its filters or limit', async () => {
+    await load('Short.', 6);
+    const first = await runToolContract(cweSearchWeaknesses, { filter: 'Known', limit: 2 });
+    const cursor = (first.structuredContent as Page).pagination.nextCursor;
+    for (const args of [{ cursor }, { cursor, limit: 2 }, { cursor, filter: 'known' }]) {
+      const wire = await runToolContract(cweSearchWeaknesses, args);
+      expect(wire.structuredContent).toMatchObject({
+        error: {
+          message: expect.stringContaining('does not match'),
+          data: {
+            reason: 'invalid_cursor',
+            retryable: false,
+            recovery: { hint: expect.stringMatching(/same inputs.*limit.*without cursor/) },
+          },
+        },
+      });
+      expect(lines(wire).join(' ')).toMatch(/same inputs.*limit.*without cursor/);
+    }
+  });
+
   it('requires a positive safe integer on every paged tool', () => {
     for (const [tool, args] of [
       [cweSearchWeaknesses, {}],

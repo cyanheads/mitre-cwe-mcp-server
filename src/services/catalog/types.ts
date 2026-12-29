@@ -118,6 +118,7 @@ export interface Weakness {
     phases?: readonly string[];
     phaseDetails?: readonly CatalogPhase[];
   }[];
+  diagramUrl?: string;
   dimensions?: readonly CatalogDimension[];
   examples?: readonly DemonstrativeExample[];
   extendedDescription?: string;
@@ -191,6 +192,7 @@ export interface CatalogView {
   name: string;
   notes?: readonly CatalogNote[];
   objective?: string;
+  references?: readonly CatalogReference[];
   sourceUrl: string;
   status: string;
   type: string;
@@ -282,6 +284,8 @@ export interface SearchText {
   alternateTerms?: readonly string[];
   description: string;
   extendedDescription?: string;
+  /** CWE background details and technical nuance, separated by field boundaries. */
+  supportingText?: string;
 }
 
 /** Parsed CWE data before cross-catalog indexing. */
@@ -296,7 +300,7 @@ export interface CweCatalog extends CatalogMetadata {
 export interface CapecCatalog extends CatalogMetadata {
   attackPatterns: ReadonlyMap<string, AttackPattern>;
   categories: ReadonlyMap<string, CapecGrouping>;
-  /** Keyed by attack pattern ID; CAPEC search reads the description and alternate terms. */
+  /** Keyed by attack pattern ID, including extended prose where present. */
   searchText: ReadonlyMap<string, SearchText>;
   views: ReadonlyMap<string, CapecGrouping>;
 }
@@ -331,8 +335,9 @@ export interface Provenance {
 
 /** Exact closed compound spellings, indexed by their original search fields. */
 export interface SearchAliases {
-  any: (token: string) => boolean;
   description: (token: string) => boolean;
+  primary: (token: string) => boolean;
+  supporting: (token: string) => boolean;
   titles: readonly { text: string; hasAlias: (token: string) => boolean }[];
 }
 

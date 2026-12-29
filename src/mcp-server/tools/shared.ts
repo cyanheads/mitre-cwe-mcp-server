@@ -46,7 +46,7 @@ export const paginationSchema = z
     total: z.number().int().describe('Matching items before paging.'),
     shown: z.number().int().describe('Items on this page.'),
     hasMore: z.boolean().describe('Whether a continuation exists.'),
-    nextCursor: text('Opaque continuation for the same normalized query.').optional(),
+    nextCursor: text('Pass as cursor with the same inputs and effective limit.').optional(),
   })
   .describe('Local result pagination.');
 const PAGE_DEFAULT = 20;
@@ -70,7 +70,9 @@ export const pagingShape = {
     .describe(
       `Page size in items (default ${PAGE_DEFAULT}, cap ${PAGE_CAP}). Use a positive safe integer. Larger requests are capped with a notice unless the schema sets a strict maximum.`,
     ),
-  cursor: text('Opaque continuation returned by this tool.').optional(),
+  cursor: text(
+    'Repeat this tool with the same inputs and effective limit, passing nextCursor as cursor.',
+  ).optional(),
 };
 /**
  * Catalog ID grammar, shared by the advertised JSON Schema `pattern` and the handlers: surrounding
@@ -261,10 +263,13 @@ export function pageItems<T>(
         throw new Error('Invalid cursor');
       offset = decoded.offset;
     } catch {
-      throw validationError(
-        'The cursor does not match this query or catalog; repeat this tool without cursor.',
-        { reason: 'invalid_cursor', retryable: false },
-      );
+      throw validationError('The cursor does not match this query, catalog or traversal.', {
+        reason: 'invalid_cursor',
+        retryable: false,
+        recovery: {
+          hint: 'Repeat the original tool call with the same inputs and effective limit, passing nextCursor as cursor. If the catalog or hierarchy topology has changed, restart without cursor.',
+        },
+      });
     }
   }
   const result = items.slice(offset, offset + Math.min(input.limit, PAGE_CAP));
@@ -508,6 +513,7 @@ function link(url: string): string {
 }
 function render(value: unknown, field = ''): string {
   if (typeof value === 'string') {
+    if (field === 'diagramUrl' && /^https?:\/\/[^\s<>]+$/i.test(value)) return `!${link(value)}`;
     if (/^https?:\/\/[^\s<>]+$/.test(value)) return link(value);
     // A base64url continuation holds no backtick, so a code span keeps it exactly copyable.
     if (field === 'nextCursor') return quote(`\`${value}\``);

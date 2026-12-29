@@ -37,6 +37,7 @@ const cweFields: SectionMap = {
   summary: [
     'description',
     'extendedDescription',
+    'diagramUrl',
     'technicalNuance',
     'dimensions',
     'ordinalities',

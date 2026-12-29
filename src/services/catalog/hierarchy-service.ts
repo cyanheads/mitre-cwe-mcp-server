@@ -52,6 +52,7 @@ export interface HierarchyInput {
 export interface HierarchyResult {
   edges: HierarchyEdge[];
   found: boolean;
+  guidance?: string;
   hierarchyFingerprint: string;
   nodes: HierarchyNode[];
   notice?: string;
@@ -128,6 +129,59 @@ function hydrate(raw: RawNode, snapshot: CatalogSnapshot): HierarchyNode {
   };
 }
 
+/** A missing first hop can reflect view scope, a primary-only traversal or live/catalog drift. */
+function emptyHierarchyGuidance(
+  { id, viewId, direction, primaryOnly }: HierarchyInput,
+  snapshot: CatalogSnapshot,
+  liveEdges: Iterable<HierarchyEdge>,
+): string | undefined {
+  const upward = direction === 'parents' || direction === 'ancestors';
+  const relatives = new Map<string, string[]>();
+  for (const [view, children] of snapshot.childrenByView) {
+    if (upward) {
+      const parents: string[] = [];
+      for (const [parent, members] of children) {
+        if (parent !== id && members.includes(id)) parents.push(parent);
+      }
+      if (parents.length) relatives.set(view, parents);
+    } else {
+      const ids = children.get(id)?.filter((child) => child !== id);
+      if (ids?.length) relatives.set(view, ids);
+    }
+  }
+  if (!relatives.size) return undefined;
+  const scope = viewId === 'all' ? 'across all views' : `in view ${viewId}`;
+  const empty = `The live hierarchy returned no ${direction} for ${id} ${scope}${primaryOnly ? ' with primaryOnly true' : ''}.`;
+  const relation = upward ? 'parents' : 'children';
+  // MITRE can omit a deprecated weakness from every ancestor traversal, even without a view filter.
+  const deprecatedAncestor =
+    direction === 'ancestors' && snapshot.cwe.weaknesses.get(id)?.status === 'Deprecated';
+  // Parents were fetched across all views. Never recommend one the live response already ruled out.
+  const liveViews =
+    direction === 'parents' ? new Set(Array.from(liveEdges, (edge) => edge.viewId)) : undefined;
+  const alternatives = [...relatives.keys()].filter(
+    (view) =>
+      view !== viewId && snapshot.cwe.views.has(view) && (!liveViews || liveViews.has(view)),
+  );
+  if (
+    !deprecatedAncestor &&
+    viewId !== 'all' &&
+    alternatives.length &&
+    !(primaryOnly && relatives.has(viewId))
+  ) {
+    const target = alternatives.length === 1 ? alternatives[0] : 'all';
+    return `${empty} The loaded catalog records direct ${relation} in ${alternatives.join(', ')}. Repeat cwe_get_hierarchy with viewId ${target}${primaryOnly ? ' and primaryOnly false to include all parents' : ''}.`;
+  }
+  const recorded = Array.from(relatives, ([view, ids]) => `${ids.join(', ')} in ${view}`).join(
+    '. ',
+  );
+  const retry =
+    primaryOnly && !deprecatedAncestor
+      ? ' Repeat cwe_get_hierarchy with primaryOnly false to include all parents.'
+      : '';
+  return `${empty} The loaded catalog records direct ${relation} (${recorded}).${retry}`;
+}
+
 /**
  * Validate the full flat/tree response iteratively before returning any topology. Parents
  * arrive unscoped and children in every view arrive as an unscoped descendants tree, so both
@@ -137,7 +191,7 @@ function normalizeHierarchy(
   value: unknown,
   input: HierarchyInput,
   snapshot: CatalogSnapshot,
-): { nodes: HierarchyNode[]; edges: HierarchyEdge[]; drift: boolean } {
+): { nodes: HierarchyNode[]; edges: HierarchyEdge[]; drift: boolean; guidance?: string } {
   if (!Array.isArray(value)) invalid();
   const nodes = new Map<string, HierarchyNode>();
   const edges = new Map<string, HierarchyEdge>();
@@ -228,7 +282,11 @@ function normalizeHierarchy(
         snapshot,
       ),
     );
+  const guidance = edgeList.length
+    ? undefined
+    : emptyHierarchyGuidance(input, snapshot, edges.values());
   return {
+    ...(guidance && { guidance }),
     nodes: nodeList.sort((a, b) => compare(a.viewId, b.viewId) || compare(a.id, b.id)),
     edges: edgeList.sort(
       (a, b) =>
@@ -380,6 +438,7 @@ export class HierarchyService {
           attempt.signal.throwIfAborted();
           return {
             ...this.result(true, normalized.nodes, normalized.edges, snapshot),
+            ...(normalized.guidance && { guidance: normalized.guidance }),
             ...(normalized.drift
               ? {
                   notice:

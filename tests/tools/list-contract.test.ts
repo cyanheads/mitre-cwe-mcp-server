@@ -4,7 +4,7 @@
  */
 import { z } from '@cyanheads/mcp-ts-core';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cweGetHierarchy } from '@/mcp-server/tools/definitions/cwe-get-hierarchy.tool.js';
@@ -38,7 +38,8 @@ import {
   SOURCE_URLS,
 } from '@/services/index.js';
 import { parseMarkdown, referenceDefinitions, visibleText } from '../helpers/commonmark.js';
-import { expectLinearTime } from '../helpers/cpu-timing.js';
+import { cpuTiming, expectLinearTime } from '../helpers/cpu-timing.js';
+import { propertyRuns } from '../helpers/property-runs.js';
 
 const clock: CatalogClock = {
   now: () => Date.parse('2026-10-20T00:00:00Z'),
@@ -237,6 +238,138 @@ afterEach(async () => {
 });
 
 describe('complete local search and view contracts', () => {
+  it('pages spread CAPEC aliases before matches requiring extended prose', async () => {
+    await disposeCatalogService();
+    const extended = '<Extended_Description>Hard-coded.</Extended_Description>';
+    await load(undefined, undefined, (xml) =>
+      xml.replace(
+        '</Attack_Patterns>',
+        [
+          pattern(7, 'Header', 'Other.', extended),
+          pattern(8, 'Header', 'Other.', '<Extended_Description>Hardcoded.</Extended_Description>'),
+          pattern(9, 'Header', 'Hard-coded.', extended),
+          pattern(77, 'Header', 'Hardcoded.'),
+          '</Attack_Patterns>',
+        ].join(''),
+      ),
+    );
+    const args = { filter: 'header hardcoded', limit: 2 };
+    const first = await runToolContract(cweSearchAttackPatterns, args);
+    const second = await runToolContract(cweSearchAttackPatterns, {
+      ...args,
+      cursor: copiedCursor(first),
+    });
+    for (const [wire, ids] of [
+      [first, ['CAPEC-9', 'CAPEC-77']],
+      [second, ['CAPEC-7', 'CAPEC-8']],
+    ] as const) {
+      expect(copied(wire, 'id')).toEqual(ids);
+      expect(wire.structuredContent).toMatchObject({
+        totalCount: 4,
+        results: ids.map((id) => ({ id })),
+      });
+    }
+  });
+
+  it('searches all CWE background details and technical nuance as plain prose', async () => {
+    await disposeCatalogService();
+    const prose =
+      '<Background_Details><Background_Detail>EEPROM</Background_Detail><Background_Detail>cross-<xhtml:b>origin</xhtml:b></Background_Detail></Background_Details><Technical_Nuance>clickjacking</Technical_Nuance>';
+    await load(undefined, (xml) =>
+      xml
+        .replace('cwe-7', 'cwe-8')
+        .replace(
+          '</Weaknesses>',
+          [
+            weakness(6, 'Stored', 'Other.', prose),
+            weakness(7, 'EEPROM', 'Other.'),
+            weakness(8, 'Other', 'EEPROM.'),
+            '</Weaknesses>',
+          ].join(''),
+        ),
+    );
+    const wire = await runToolContract(cweSearchWeaknesses, { filter: 'EEPROM' });
+    expect(copied(wire, 'id')).toEqual(['CWE-7', 'CWE-8', 'CWE-6']);
+    const mixed = await runToolContract(cweSearchWeaknesses, {
+      filter: 'stored EEPROM crossorigin clickjacking',
+    });
+    expect(mixed.structuredContent).toMatchObject({ totalCount: 1, results: [{ id: 'CWE-6' }] });
+    expect(copied(mixed, 'id')).toEqual(['CWE-6']);
+    expect((await search({ filter: '**origin**' })).results).toEqual([]);
+    const miss = await runToolContract(cweSearchWeaknesses, { filter: '(crossorigin) zzqx' });
+    expect(structuredNotice(miss)).toContain('fewer terms');
+    expect(copied(miss, 'notice')).toEqual([structuredNotice(miss)]);
+  });
+
+  it('accepts pasted text across searches and reference labels while echoing normalized text', async () => {
+    for (const [tool, args, key, expected] of [
+      [cweSearchWeaknesses, { filter: '“Cross‑site-scripting”' }, 'id', 'CWE-50'],
+      [cweSearchAttackPatterns, { filter: '"sparse pattern"' }, 'id', 'CAPEC-2'],
+      [cweListReference, { topic: 'platforms', filter: '(web-server)' }, 'label', 'Web Server'],
+    ] as const) {
+      const wire = await runToolContract(tool, args);
+      expect(wire.structuredContent).toMatchObject({
+        totalCount: 1,
+        appliedFilters: { filter: args.filter.toLowerCase() },
+      });
+      expect(copied(wire, key)).toEqual([expected]);
+      const miss = await runToolContract(tool, { ...args, filter: `${args.filter} missing` });
+      expect(structuredNotice(miss)).toContain('fewer terms');
+      expect(copied(miss, 'notice')).toEqual([structuredNotice(miss)]);
+    }
+  });
+
+  it('folds typography alone for exact filters, returning recorded evidence and cursor bindings', async () => {
+    await disposeCatalogService();
+    await load(undefined, withEvidence);
+    const first = await runToolContract(cweSearchWeaknesses, {
+      taxonomyEntryId: 'arr30‑c',
+      limit: 1,
+    });
+    expect(copied(first, 'taxonomyEntryId')).toEqual(['ARR30-C']);
+    expect(first.structuredContent).toMatchObject({
+      totalCount: 2,
+      results: [{ matchedTaxonomyMappings: [{ id: 'ARR30-C' }] }],
+    });
+    const next = await search({
+      taxonomyEntryId: 'ARR30-C',
+      limit: 1,
+      cursor: copiedCursor(first),
+    });
+    expect(next.results.map(({ id }) => id)).toEqual(['CWE-12']);
+    const usage = await runToolContract(cweSearchWeaknesses, {
+      mappingUsage: 'Allowed–with−Review',
+    });
+    expect(usage.structuredContent).toMatchObject({
+      appliedFilters: { mappingUsage: 'Allowed-with-Review' },
+    });
+    expect((await search({ taxonomyEntryId: '“ARR30-C”' })).results).toEqual([]);
+  });
+
+  it('suggests only matching labels from the rejected field on both error surfaces', async () => {
+    await disposeCatalogService();
+    const platforms = Array.from({ length: 10 }, (_, i) => `<Technology Name="Cloud ${i}"/>`).join(
+      '',
+    );
+    await load(undefined, (xml) =>
+      xml.replace('</Applicable_Platforms>', `${platforms}</Applicable_Platforms>`),
+    );
+    const wire = await runToolContract(cweSearchWeaknesses, { technology: 'Web' });
+    const message =
+      'Unknown technology "Web"; matching values: Web Server. cwe_list_reference topic platforms lists all supported values.';
+    expect(wire.structuredContent).toMatchObject({
+      error: {
+        message,
+        data: {
+          reason: 'unknown_filter',
+          matching: ['Web Server'],
+          retryable: false,
+          recovery: { hint: expect.stringContaining('cwe_list_reference') },
+        },
+      },
+    });
+    expect(parseMarkdown(lines(wire).join('\n')).text).toContain(message);
+  });
   it('matches closed compounds and suggests viable fewer-term repeats on every text filter', async () => {
     await disposeCatalogService();
     await load(
@@ -1988,63 +2121,69 @@ describe('descriptionPreview first sentence', () => {
     expect(firstSentence('Use `(` here. Next.')).toBe('Use `(` here.');
   });
 
-  it('never previews a fragment of a normalized description', () => {
-    const normalized = (xhtml: string) =>
-      parseCweCatalog(
-        `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" xmlns:xhtml="http://www.w3.org/1999/xhtml" Version="4.test" Date="2026-04-30">
+  it.each(propertyRuns(20261021, 1000))(
+    'never previews a fragment of a normalized description (offset $path)',
+    async (batch) => {
+      const normalized = (xhtml: string) =>
+        parseCweCatalog(
+          `<Weakness_Catalog xmlns="http://cwe.mitre.org/cwe-7" xmlns:xhtml="http://www.w3.org/1999/xhtml" Version="4.test" Date="2026-04-30">
           <Weaknesses><Weakness ID="20" Name="Preview" Status="Incomplete"><Description>${xhtml}</Description></Weakness></Weaknesses>
           <Categories><Category ID="900" Name="Group" Status="Stable"><Summary>Group.</Summary></Category></Categories>
           <Views><View ID="1000" Name="Navigation" Type="Graph" Status="Stable"><Members/></View></Views>
         </Weakness_Catalog>`,
-      ).weaknesses.get('CWE-20')!.description;
-    const words = fc
-      .array(fc.constantFrom('Foo', 'bar', 'a.', 'B.', 'e.g.', '.NET', '1.', '(', ')', '[', ']'), {
-        minLength: 1,
-        maxLength: 6,
-      })
-      .map((parts) => parts.join(' '));
-    const inline = fc.oneof(
-      { weight: 3, arbitrary: words },
-      {
-        weight: 2,
-        arbitrary: fc
-          .tuple(fc.constantFrom('b', 'i', 'code'), words, words)
-          .map(([tag, inner, after]) => `<xhtml:${tag}>${inner}</xhtml:${tag}> ${after}`),
-      },
-    );
-    const block = fc.oneof(
-      inline.map((content) => `<xhtml:p>${content}</xhtml:p>`),
-      fc
-        .tuple(fc.constantFrom('ol', 'ul'), fc.array(inline, { minLength: 1, maxLength: 3 }))
-        .map(
-          ([tag, items]) =>
-            `<xhtml:${tag}>${items.map((item) => `<xhtml:li>${item}</xhtml:li>`).join('')}</xhtml:${tag}>`,
-        ),
-      words.map((code) => `<xhtml:pre>${code}\n${code}</xhtml:pre>`),
-      fc
-        .array(fc.tuple(words, words), { minLength: 1, maxLength: 3 })
-        .map(
-          (rows) =>
-            `<xhtml:table>${rows.map((cells) => `<xhtml:tr>${cells.map((cell) => `<xhtml:td>${cell}</xhtml:td>`).join('')}</xhtml:tr>`).join('')}</xhtml:table>`,
-        ),
-    );
-    /**
-     * Never a fragment: what the preview shows is the start of what the description shows, so no
-     * delimiter it cut from its partner shows as text, and it shows a letter whenever the
-     * description does.
-     */
-    fc.assert(
-      fc.property(fc.array(block, { minLength: 1, maxLength: 4 }), (blocks) => {
-        const description = normalized(blocks.join(''));
-        const shown = visibleText(firstSentence(description));
-        expect(visibleText(description).startsWith(shown)).toBe(true);
-        expect(/\p{L}/u.test(shown)).toBe(/\p{L}/u.test(description));
-      }),
-      { seed: 20261021, numRuns: 1000 },
-    );
-  });
+        ).weaknesses.get('CWE-20')!.description;
+      const words = fc
+        .array(
+          fc.constantFrom('Foo', 'bar', 'a.', 'B.', 'e.g.', '.NET', '1.', '(', ')', '[', ']'),
+          {
+            minLength: 1,
+            maxLength: 6,
+          },
+        )
+        .map((parts) => parts.join(' '));
+      const inline = fc.oneof(
+        { weight: 3, arbitrary: words },
+        {
+          weight: 2,
+          arbitrary: fc
+            .tuple(fc.constantFrom('b', 'i', 'code'), words, words)
+            .map(([tag, inner, after]) => `<xhtml:${tag}>${inner}</xhtml:${tag}> ${after}`),
+        },
+      );
+      const block = fc.oneof(
+        inline.map((content) => `<xhtml:p>${content}</xhtml:p>`),
+        fc
+          .tuple(fc.constantFrom('ol', 'ul'), fc.array(inline, { minLength: 1, maxLength: 3 }))
+          .map(
+            ([tag, items]) =>
+              `<xhtml:${tag}>${items.map((item) => `<xhtml:li>${item}</xhtml:li>`).join('')}</xhtml:${tag}>`,
+          ),
+        words.map((code) => `<xhtml:pre>${code}\n${code}</xhtml:pre>`),
+        fc
+          .array(fc.tuple(words, words), { minLength: 1, maxLength: 3 })
+          .map(
+            (rows) =>
+              `<xhtml:table>${rows.map((cells) => `<xhtml:tr>${cells.map((cell) => `<xhtml:td>${cell}</xhtml:td>`).join('')}</xhtml:tr>`).join('')}</xhtml:table>`,
+          ),
+      );
+      /**
+       * Never a fragment: what the preview shows is the start of what the description shows, so no
+       * delimiter it cut from its partner shows as text, and it shows a letter whenever the
+       * description does.
+       */
+      await fc.assert(
+        fc.property(fc.array(block, { minLength: 1, maxLength: 4 }), (blocks) => {
+          const description = normalized(blocks.join(''));
+          const shown = visibleText(firstSentence(description));
+          expect(visibleText(description).startsWith(shown)).toBe(true);
+          expect(/\p{L}/u.test(shown)).toBe(/\p{L}/u.test(description));
+        }),
+        batch,
+      );
+    },
+  );
 
-  it('scans each character once, however many segments it joins', { timeout: 60_000 }, () => {
+  it('scans each character once, however many segments it joins', cpuTiming, () => {
     /**
      * Backtick runs of growing length, so no run ever finds a closing run of its own length. Like
      * the other shapes that would otherwise end at their first sentence, it opens with `(`, which
@@ -2265,7 +2404,7 @@ describe('identifier grammar', () => {
     });
   });
 
-  it('parses caller-sized text in linear time', { timeout: 60_000 }, () => {
+  it('parses caller-sized text in linear time', cpuTiming, () => {
     const parse = (value: string) => {
       for (const pattern of [
         CWE_ID,

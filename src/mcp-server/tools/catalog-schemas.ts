@@ -93,6 +93,8 @@ const reference = z
     rationales: strings('Source reference rationale labels.').optional(),
   })
   .describe('Resolved catalog reference.');
+/** Resolved references in the order cited by a catalog record. */
+export const referencesSchema = list(reference, 'Resolved external references.');
 const member = z
   .object({
     id: text('CWE member ID.'),
@@ -143,6 +145,7 @@ export const weaknessEntrySchema = z
     ...identity,
     type: z.enum(['weakness', 'category', 'grouping']).describe('CWE record type.'),
     description: text('Complete source description in CommonMark.').optional(),
+    diagramUrl: text('Recorded weakness diagram URL, resolved against the CWE site.').optional(),
     technicalNuance: text('Complete technical nuance in CommonMark.').optional(),
     dimensions: dimensionsSchema.optional(),
     extendedDescription: text('Complete extended description in CommonMark.').optional(),
@@ -307,7 +310,7 @@ export const weaknessEntrySchema = z
       'System resources the weakness affects, such as Memory or File or Directory.',
     ).optional(),
     taxonomyMappings: list(taxonomyMappingSchema, 'Recorded taxonomy crosswalks.').optional(),
-    references: list(reference, 'Resolved external references.').optional(),
+    references: referencesSchema.optional(),
     notes: notesSchema.optional(),
   })
   .describe('Projected CWE weakness, category, or grouping.');
@@ -395,7 +398,7 @@ export const attackPatternEntrySchema = z
     ).optional(),
     attackTechniqueIds: strings('Recorded ATT&CK IDs; not a current validation.').optional(),
     taxonomyMappings: list(taxonomyMappingSchema, 'All recorded taxonomy mappings.').optional(),
-    references: list(reference, 'Resolved external references.').optional(),
+    references: referencesSchema.optional(),
     notes: notesSchema.optional(),
   })
   .describe('Projected CAPEC attack pattern, category, or view.');
